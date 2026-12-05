@@ -1,0 +1,986 @@
+{
+  "_note": "Sinh tự động bởi scripts/gen-mock-data.ts từ MockServer — KHÔNG sửa tay. Dùng cho TV2 dựng UI, TV5 viết test.",
+  "seed": {
+    "tables": [
+      {
+        "id": 1,
+        "code": "B01",
+        "location": "Tầng 1 - Trong nhà",
+        "capacity": 4
+      },
+      {
+        "id": 2,
+        "code": "B02",
+        "location": "Tầng 1 - Trong nhà",
+        "capacity": 4
+      },
+      {
+        "id": 3,
+        "code": "B03",
+        "location": "Tầng 1 - Trong nhà",
+        "capacity": 6
+      },
+      {
+        "id": 4,
+        "code": "B04",
+        "location": "Tầng 1 - Trong nhà",
+        "capacity": 6
+      },
+      {
+        "id": 5,
+        "code": "B05",
+        "location": "Vỉa hè",
+        "capacity": 4
+      },
+      {
+        "id": 6,
+        "code": "B06",
+        "location": "Vỉa hè",
+        "capacity": 4
+      },
+      {
+        "id": 7,
+        "code": "B07",
+        "location": "Vỉa hè",
+        "capacity": 8
+      },
+      {
+        "id": 8,
+        "code": "B08",
+        "location": "Tầng 2",
+        "capacity": 8
+      },
+      {
+        "id": 9,
+        "code": "B09",
+        "location": "Tầng 2",
+        "capacity": 10
+      },
+      {
+        "id": 10,
+        "code": "B10",
+        "location": "Tầng 2",
+        "capacity": 12
+      }
+    ],
+    "menuItems": [
+      {
+        "id": 1,
+        "name": "Bia hơi Hà Nội",
+        "category": "BEER",
+        "unit": "cốc",
+        "price": 15000,
+        "isAvailable": true
+      },
+      {
+        "id": 2,
+        "name": "Bia hơi tháp 3L",
+        "category": "BEER",
+        "unit": "tháp",
+        "price": 120000,
+        "isAvailable": true
+      },
+      {
+        "id": 3,
+        "name": "Bia Hà Nội chai",
+        "category": "BEER",
+        "unit": "chai",
+        "price": 20000,
+        "isAvailable": true
+      },
+      {
+        "id": 4,
+        "name": "Bia Tiger lon",
+        "category": "BEER",
+        "unit": "lon",
+        "price": 25000,
+        "isAvailable": true
+      },
+      {
+        "id": 5,
+        "name": "Lạc luộc",
+        "category": "FOOD",
+        "unit": "đĩa",
+        "price": 25000,
+        "isAvailable": true
+      },
+      {
+        "id": 6,
+        "name": "Nem chua rán",
+        "category": "FOOD",
+        "unit": "đĩa",
+        "price": 60000,
+        "isAvailable": true
+      },
+      {
+        "id": 7,
+        "name": "Đậu phụ rán",
+        "category": "FOOD",
+        "unit": "đĩa",
+        "price": 40000,
+        "isAvailable": true
+      },
+      {
+        "id": 8,
+        "name": "Chân gà nướng",
+        "category": "FOOD",
+        "unit": "đĩa",
+        "price": 90000,
+        "isAvailable": true
+      },
+      {
+        "id": 9,
+        "name": "Mực một nắng nướng",
+        "category": "FOOD",
+        "unit": "đĩa",
+        "price": 180000,
+        "isAvailable": true
+      },
+      {
+        "id": 10,
+        "name": "Khoai tây chiên",
+        "category": "FOOD",
+        "unit": "đĩa",
+        "price": 45000,
+        "isAvailable": false
+      },
+      {
+        "id": 11,
+        "name": "Nước ngọt",
+        "category": "DRINK",
+        "unit": "lon",
+        "price": 15000,
+        "isAvailable": true
+      },
+      {
+        "id": 12,
+        "name": "Trà đá",
+        "category": "DRINK",
+        "unit": "cốc",
+        "price": 5000,
+        "isAvailable": true
+      }
+    ],
+    "demoAccounts": [
+      {
+        "id": "waiter-1",
+        "name": "Chạy bàn Minh",
+        "role": "WAITER",
+        "home": "/m/tables"
+      },
+      {
+        "id": "waiter-2",
+        "name": "Chạy bàn Lan",
+        "role": "WAITER",
+        "home": "/m/tables"
+      },
+      {
+        "id": "manager-1",
+        "name": "Quản lý Hùng",
+        "role": "MANAGER",
+        "home": "/admin/tables"
+      }
+    ]
+  },
+  "examples": {
+    "API-02 mở bàn B05": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/tables/5/dining-sessions",
+        "headers": {
+          "X-Role": "WAITER"
+        },
+        "body": {
+          "guestCount": 4,
+          "note": "Khách quen"
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "data": {
+            "id": 1,
+            "tableId": 5,
+            "guestCount": 4,
+            "status": "OPEN",
+            "openedAt": "2026-12-05T18:01:00.000+07:00",
+            "closedAt": null,
+            "note": "Khách quen"
+          }
+        }
+      }
+    },
+    "API-04 gọi món lần đầu": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/dining-sessions/1/orders",
+        "headers": {
+          "X-Role": "WAITER",
+          "Idempotency-Key": "demo-key-0001"
+        },
+        "body": {
+          "items": [
+            {
+              "menuItemId": 2,
+              "quantity": 1
+            },
+            {
+              "menuItemId": 5,
+              "quantity": 1
+            },
+            {
+              "menuItemId": 6,
+              "quantity": 1,
+              "note": "Ít cay"
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "data": {
+            "id": 1,
+            "sessionId": 1,
+            "roundNumber": 1,
+            "createdAt": "2026-12-05T18:02:00.000+07:00",
+            "note": null,
+            "items": [
+              {
+                "id": 1,
+                "orderId": 1,
+                "menuItemId": 2,
+                "menuItemName": "Bia hơi tháp 3L",
+                "quantity": 1,
+                "unitPrice": 120000,
+                "lineTotal": 120000,
+                "status": "NEW",
+                "rejectReason": null,
+                "note": null,
+                "updatedAt": "2026-12-05T18:02:00.000+07:00"
+              },
+              {
+                "id": 2,
+                "orderId": 1,
+                "menuItemId": 5,
+                "menuItemName": "Lạc luộc",
+                "quantity": 1,
+                "unitPrice": 25000,
+                "lineTotal": 25000,
+                "status": "NEW",
+                "rejectReason": null,
+                "note": null,
+                "updatedAt": "2026-12-05T18:02:00.000+07:00"
+              },
+              {
+                "id": 3,
+                "orderId": 1,
+                "menuItemId": 6,
+                "menuItemName": "Nem chua rán",
+                "quantity": 1,
+                "unitPrice": 60000,
+                "lineTotal": 60000,
+                "status": "NEW",
+                "rejectReason": null,
+                "note": "Ít cay",
+                "updatedAt": "2026-12-05T18:02:00.000+07:00"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "API-07 (409) chạy bàn cố hủy món đã nhận làm": {
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/order-items/1/status",
+        "headers": {
+          "X-Role": "WAITER"
+        },
+        "body": {
+          "status": "CANCELLED"
+        }
+      },
+      "response": {
+        "status": 409,
+        "body": {
+          "error": {
+            "code": "INVALID_STATUS_TRANSITION",
+            "message": "Không thể chuyển PREPARING → CANCELLED"
+          }
+        }
+      }
+    },
+    "API-07 quản lý báo hết món": {
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/order-items/3/status",
+        "headers": {
+          "X-Role": "MANAGER"
+        },
+        "body": {
+          "status": "REJECTED",
+          "rejectReason": "Hết nem chua"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "id": 3,
+            "orderId": 1,
+            "menuItemId": 6,
+            "menuItemName": "Nem chua rán",
+            "quantity": 1,
+            "unitPrice": 60000,
+            "lineTotal": 60000,
+            "status": "REJECTED",
+            "rejectReason": "Hết nem chua",
+            "note": "Ít cay",
+            "updatedAt": "2026-12-05T18:04:00.000+07:00"
+          }
+        }
+      }
+    },
+    "API-06 bảng bếp/quầy": {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/order-items?status=NEW,PREPARING,READY",
+        "headers": {
+          "X-Role": "MANAGER"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": 1,
+              "orderId": 1,
+              "menuItemId": 2,
+              "menuItemName": "Bia hơi tháp 3L",
+              "quantity": 1,
+              "unitPrice": 120000,
+              "lineTotal": 120000,
+              "status": "PREPARING",
+              "rejectReason": null,
+              "note": null,
+              "updatedAt": "2026-12-05T18:03:00.000+07:00",
+              "sessionId": 1,
+              "tableCode": "B05",
+              "roundNumber": 1,
+              "category": "BEER",
+              "orderedAt": "2026-12-05T18:02:00.000+07:00"
+            },
+            {
+              "id": 2,
+              "orderId": 1,
+              "menuItemId": 5,
+              "menuItemName": "Lạc luộc",
+              "quantity": 1,
+              "unitPrice": 25000,
+              "lineTotal": 25000,
+              "status": "NEW",
+              "rejectReason": null,
+              "note": null,
+              "updatedAt": "2026-12-05T18:02:00.000+07:00",
+              "sessionId": 1,
+              "tableCode": "B05",
+              "roundNumber": 1,
+              "category": "FOOD",
+              "orderedAt": "2026-12-05T18:02:00.000+07:00"
+            }
+          ]
+        }
+      }
+    },
+    "API-07 quản lý báo sẵn sàng": {
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/order-items/1/status",
+        "headers": {
+          "X-Role": "MANAGER"
+        },
+        "body": {
+          "status": "READY"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "id": 1,
+            "orderId": 1,
+            "menuItemId": 2,
+            "menuItemName": "Bia hơi tháp 3L",
+            "quantity": 1,
+            "unitPrice": 120000,
+            "lineTotal": 120000,
+            "status": "READY",
+            "rejectReason": null,
+            "note": null,
+            "updatedAt": "2026-12-05T18:05:00.000+07:00"
+          }
+        }
+      }
+    },
+    "API-08 (409) yêu cầu thanh toán khi còn món chưa mang": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/dining-sessions/1/bill-request",
+        "headers": {
+          "X-Role": "WAITER"
+        }
+      },
+      "response": {
+        "status": 409,
+        "body": {
+          "error": {
+            "code": "ITEMS_NOT_SERVED",
+            "message": "Còn 2 món chưa phục vụ / chưa hủy"
+          }
+        }
+      }
+    },
+    "API-07 chạy bàn xác nhận đã mang": {
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/order-items/1/status",
+        "headers": {
+          "X-Role": "WAITER"
+        },
+        "body": {
+          "status": "SERVED"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "id": 1,
+            "orderId": 1,
+            "menuItemId": 2,
+            "menuItemName": "Bia hơi tháp 3L",
+            "quantity": 1,
+            "unitPrice": 120000,
+            "lineTotal": 120000,
+            "status": "SERVED",
+            "rejectReason": null,
+            "note": null,
+            "updatedAt": "2026-12-05T18:08:00.000+07:00"
+          }
+        }
+      }
+    },
+    "API-05 chi tiết phiên": {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/dining-sessions/1",
+        "headers": {
+          "X-Role": "WAITER"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "id": 1,
+            "tableId": 5,
+            "guestCount": 4,
+            "status": "OPEN",
+            "openedAt": "2026-12-05T18:01:00.000+07:00",
+            "closedAt": null,
+            "note": "Khách quen",
+            "table": {
+              "id": 5,
+              "code": "B05"
+            },
+            "orders": [
+              {
+                "id": 1,
+                "sessionId": 1,
+                "roundNumber": 1,
+                "createdAt": "2026-12-05T18:02:00.000+07:00",
+                "note": null,
+                "items": [
+                  {
+                    "id": 1,
+                    "orderId": 1,
+                    "menuItemId": 2,
+                    "menuItemName": "Bia hơi tháp 3L",
+                    "quantity": 1,
+                    "unitPrice": 120000,
+                    "lineTotal": 120000,
+                    "status": "SERVED",
+                    "rejectReason": null,
+                    "note": null,
+                    "updatedAt": "2026-12-05T18:08:00.000+07:00"
+                  },
+                  {
+                    "id": 2,
+                    "orderId": 1,
+                    "menuItemId": 5,
+                    "menuItemName": "Lạc luộc",
+                    "quantity": 1,
+                    "unitPrice": 25000,
+                    "lineTotal": 25000,
+                    "status": "SERVED",
+                    "rejectReason": null,
+                    "note": null,
+                    "updatedAt": "2026-12-05T18:09:00.000+07:00"
+                  },
+                  {
+                    "id": 3,
+                    "orderId": 1,
+                    "menuItemId": 6,
+                    "menuItemName": "Nem chua rán",
+                    "quantity": 1,
+                    "unitPrice": 60000,
+                    "lineTotal": 60000,
+                    "status": "REJECTED",
+                    "rejectReason": "Hết nem chua",
+                    "note": "Ít cay",
+                    "updatedAt": "2026-12-05T18:04:00.000+07:00"
+                  }
+                ]
+              }
+            ],
+            "summary": {
+              "servedTotal": 145000,
+              "pendingItemCount": 0,
+              "canRequestBill": true,
+              "canCloseEmpty": false
+            },
+            "payment": null
+          }
+        }
+      }
+    },
+    "API-08 yêu cầu thanh toán": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/dining-sessions/1/bill-request",
+        "headers": {
+          "X-Role": "WAITER"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "id": 1,
+            "tableId": 5,
+            "guestCount": 4,
+            "status": "BILL_REQUESTED",
+            "openedAt": "2026-12-05T18:01:00.000+07:00",
+            "closedAt": null,
+            "note": "Khách quen"
+          }
+        }
+      }
+    },
+    "API-01 sơ đồ bàn": {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/tables",
+        "headers": {
+          "X-Role": "MANAGER"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": 1,
+              "code": "B01",
+              "location": "Tầng 1 - Trong nhà",
+              "capacity": 4,
+              "displayStatus": "AVAILABLE",
+              "activeSession": null
+            },
+            {
+              "id": 2,
+              "code": "B02",
+              "location": "Tầng 1 - Trong nhà",
+              "capacity": 4,
+              "displayStatus": "AVAILABLE",
+              "activeSession": null
+            },
+            {
+              "id": 3,
+              "code": "B03",
+              "location": "Tầng 1 - Trong nhà",
+              "capacity": 6,
+              "displayStatus": "AVAILABLE",
+              "activeSession": null
+            },
+            {
+              "id": 4,
+              "code": "B04",
+              "location": "Tầng 1 - Trong nhà",
+              "capacity": 6,
+              "displayStatus": "AVAILABLE",
+              "activeSession": null
+            },
+            {
+              "id": 5,
+              "code": "B05",
+              "location": "Vỉa hè",
+              "capacity": 4,
+              "displayStatus": "BILLING",
+              "activeSession": {
+                "id": 1,
+                "status": "BILL_REQUESTED",
+                "guestCount": 4,
+                "openedAt": "2026-12-05T18:01:00.000+07:00",
+                "pendingItemCount": 0,
+                "readyItemCount": 0
+              }
+            },
+            {
+              "id": 6,
+              "code": "B06",
+              "location": "Vỉa hè",
+              "capacity": 4,
+              "displayStatus": "AVAILABLE",
+              "activeSession": null
+            },
+            {
+              "id": 7,
+              "code": "B07",
+              "location": "Vỉa hè",
+              "capacity": 8,
+              "displayStatus": "AVAILABLE",
+              "activeSession": null
+            },
+            {
+              "id": 8,
+              "code": "B08",
+              "location": "Tầng 2",
+              "capacity": 8,
+              "displayStatus": "AVAILABLE",
+              "activeSession": null
+            },
+            {
+              "id": 9,
+              "code": "B09",
+              "location": "Tầng 2",
+              "capacity": 10,
+              "displayStatus": "AVAILABLE",
+              "activeSession": null
+            },
+            {
+              "id": 10,
+              "code": "B10",
+              "location": "Tầng 2",
+              "capacity": 12,
+              "displayStatus": "AVAILABLE",
+              "activeSession": null
+            }
+          ]
+        }
+      }
+    },
+    "API-09 phiếu tính tiền": {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/dining-sessions/1/bill",
+        "headers": {
+          "X-Role": "MANAGER"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "sessionId": 1,
+            "tableCode": "B05",
+            "sessionStatus": "BILL_REQUESTED",
+            "lines": [
+              {
+                "orderItemId": 1,
+                "roundNumber": 1,
+                "menuItemName": "Bia hơi tháp 3L",
+                "quantity": 1,
+                "unitPrice": 120000,
+                "lineTotal": 120000,
+                "status": "SERVED",
+                "billable": true,
+                "rejectReason": null
+              },
+              {
+                "orderItemId": 2,
+                "roundNumber": 1,
+                "menuItemName": "Lạc luộc",
+                "quantity": 1,
+                "unitPrice": 25000,
+                "lineTotal": 25000,
+                "status": "SERVED",
+                "billable": true,
+                "rejectReason": null
+              },
+              {
+                "orderItemId": 3,
+                "roundNumber": 1,
+                "menuItemName": "Nem chua rán",
+                "quantity": 1,
+                "unitPrice": 60000,
+                "lineTotal": 0,
+                "status": "REJECTED",
+                "billable": false,
+                "rejectReason": "Hết nem chua"
+              }
+            ],
+            "subtotal": 145000,
+            "discount": 0,
+            "vat": 0,
+            "grandTotal": 145000,
+            "blockingItemCount": 0
+          }
+        }
+      }
+    },
+    "API-10 thanh toán": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/dining-sessions/1/payments",
+        "headers": {
+          "X-Role": "MANAGER",
+          "Idempotency-Key": "demo-pay-0001"
+        },
+        "body": {
+          "method": "CASH"
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "data": {
+            "payment": {
+              "id": 1,
+              "sessionId": 1,
+              "totalAmount": 145000,
+              "method": "CASH",
+              "paidAt": "2026-12-05T18:10:00.000+07:00",
+              "status": "PAID"
+            },
+            "session": {
+              "id": 1,
+              "tableId": 5,
+              "guestCount": 4,
+              "status": "CLOSED",
+              "openedAt": "2026-12-05T18:01:00.000+07:00",
+              "closedAt": "2026-12-05T18:10:00.000+07:00",
+              "note": "Khách quen"
+            }
+          }
+        }
+      }
+    },
+    "API-10 (409) thanh toán lần 2 khác key": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/dining-sessions/1/payments",
+        "headers": {
+          "X-Role": "MANAGER",
+          "Idempotency-Key": "demo-pay-0002"
+        },
+        "body": {
+          "method": "CASH"
+        }
+      },
+      "response": {
+        "status": 409,
+        "body": {
+          "error": {
+            "code": "PAYMENT_ALREADY_EXISTS",
+            "message": "Phiên đã được thanh toán"
+          }
+        }
+      }
+    },
+    "API-02 mở bàn B01": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/tables/1/dining-sessions",
+        "headers": {
+          "X-Role": "WAITER"
+        },
+        "body": {
+          "guestCount": 2
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "data": {
+            "id": 2,
+            "tableId": 1,
+            "guestCount": 2,
+            "status": "OPEN",
+            "openedAt": "2026-12-05T18:11:00.000+07:00",
+            "closedAt": null,
+            "note": null
+          }
+        }
+      }
+    },
+    "API-02 (409) mở trùng bàn B01": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/tables/1/dining-sessions",
+        "headers": {
+          "X-Role": "WAITER"
+        },
+        "body": {
+          "guestCount": 2
+        }
+      },
+      "response": {
+        "status": 409,
+        "body": {
+          "error": {
+            "code": "SESSION_ALREADY_ACTIVE",
+            "message": "Bàn B01 đang có phiên mở"
+          }
+        }
+      }
+    },
+    "API-11 đóng bàn trống": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/dining-sessions/2/close-empty",
+        "headers": {
+          "X-Role": "WAITER"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "id": 2,
+            "tableId": 1,
+            "guestCount": 2,
+            "status": "CLOSED",
+            "openedAt": "2026-12-05T18:11:00.000+07:00",
+            "closedAt": "2026-12-05T18:12:00.000+07:00",
+            "note": null
+          }
+        }
+      }
+    },
+    "API-03 thực đơn": {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/menu-items",
+        "headers": {
+          "X-Role": "WAITER"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": 1,
+              "name": "Bia hơi Hà Nội",
+              "category": "BEER",
+              "unit": "cốc",
+              "price": 15000,
+              "isAvailable": true
+            },
+            {
+              "id": 2,
+              "name": "Bia hơi tháp 3L",
+              "category": "BEER",
+              "unit": "tháp",
+              "price": 120000,
+              "isAvailable": true
+            },
+            {
+              "id": 3,
+              "name": "Bia Hà Nội chai",
+              "category": "BEER",
+              "unit": "chai",
+              "price": 20000,
+              "isAvailable": true
+            },
+            {
+              "id": 4,
+              "name": "Bia Tiger lon",
+              "category": "BEER",
+              "unit": "lon",
+              "price": 25000,
+              "isAvailable": true
+            },
+            {
+              "id": 5,
+              "name": "Lạc luộc",
+              "category": "FOOD",
+              "unit": "đĩa",
+              "price": 25000,
+              "isAvailable": true
+            },
+            {
+              "id": 6,
+              "name": "Nem chua rán",
+              "category": "FOOD",
+              "unit": "đĩa",
+              "price": 60000,
+              "isAvailable": true
+            },
+            {
+              "id": 7,
+              "name": "Đậu phụ rán",
+              "category": "FOOD",
+              "unit": "đĩa",
+              "price": 40000,
+              "isAvailable": true
+            },
+            {
+              "id": 8,
+              "name": "Chân gà nướng",
+              "category": "FOOD",
+              "unit": "đĩa",
+              "price": 90000,
+              "isAvailable": true
+            },
+            {
+              "id": 9,
+              "name": "Mực một nắng nướng",
+              "category": "FOOD",
+              "unit": "đĩa",
+              "price": 180000,
+              "isAvailable": true
+            },
+            {
+              "id": 10,
+              "name": "Khoai tây chiên",
+              "category": "FOOD",
+              "unit": "đĩa",
+              "price": 45000,
+              "isAvailable": false
+            },
+            {
+              "id": 11,
+              "name": "Nước ngọt",
+              "category": "DRINK",
+              "unit": "lon",
+              "price": 15000,
+              "isAvailable": true
+            },
+            {
+              "id": 12,
+              "name": "Trà đá",
+              "category": "DRINK",
+              "unit": "cốc",
+              "price": 5000,
+              "isAvailable": true
+            }
+          ]
+        }
+      }
+    }
+  }
+}
