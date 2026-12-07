@@ -33,7 +33,7 @@ call('API-10 thanh toán', 'POST', `/dining-sessions/${s.id}/payments`, 'MANAGER
 call('API-10 (409) thanh toán lần 2 khác key', 'POST', `/dining-sessions/${s.id}/payments`, 'MANAGER', { method: 'CASH' }, 'demo-pay-0002');
 const s2 = call('API-02 mở bàn B01', 'POST', '/tables/1/dining-sessions', 'WAITER', { guestCount: 2 });
 call('API-02 (409) mở trùng bàn B01', 'POST', '/tables/1/dining-sessions', 'WAITER', { guestCount: 2 });
-call('API-11 đóng bàn trống', 'POST', `/dining-sessions/${s2.id}/close-empty`, 'WAITER');
+call('API-11 đóng phiên không thanh toán', 'POST', `/dining-sessions/${s2.id}/close-empty`, 'WAITER');
 call('API-03 thực đơn', 'GET', '/menu-items', 'WAITER');
 
 writeFileSync('../docs/mock-data.json', JSON.stringify({

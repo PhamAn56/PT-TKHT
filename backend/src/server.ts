@@ -1,5 +1,5 @@
 import { createApp } from './app.js';
-import { notImplementedServices } from './services/notImplemented.js';
+import { notImplementedServices } from './shared/services.js';
 
 // TECH-06: lắng nghe 0.0.0.0 để điện thoại cùng Wi-Fi truy cập được
 const port = Number(process.env.PORT ?? 3000);

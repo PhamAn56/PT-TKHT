@@ -1,6 +1,6 @@
-import type { MenuCategory } from '../domain/contract';
+import type { MenuCategory } from '../shared/contract';
 
-/** Seed dùng chung cho mock FE + seed DB (TV4 copy sang backend/src/db/seed). Tiền: VND nguyên. */
+/** Seed dùng chung cho mock FE và tham chiếu seed DB. Tiền: số nguyên VND. */
 export const SEED_TABLES: { id: number; code: string; location: string; capacity: number }[] = [
   { id: 1, code: 'B01', location: 'Tầng 1 - Trong nhà', capacity: 4 },
   { id: 2, code: 'B02', location: 'Tầng 1 - Trong nhà', capacity: 4 },
@@ -34,6 +34,7 @@ export const SEED_MENU: {
   { id: 10, name: 'Khoai tây chiên', category: 'FOOD', unit: 'đĩa', price: 45000, isAvailable: false },
   { id: 11, name: 'Nước ngọt', category: 'DRINK', unit: 'lon', price: 15000, isAvailable: true },
   { id: 12, name: 'Trà đá', category: 'DRINK', unit: 'cốc', price: 5000, isAvailable: true },
+  { id: 13, name: 'Nước lọc', category: 'DRINK', unit: 'cốc', price: 0, isAvailable: true },
 ];
 
 /** Tài khoản demo (TECH-05: chọn tài khoản, không đăng nhập thật) */
