@@ -6,7 +6,7 @@
 
 ## 1. Active Baseline & Change-Control Policy
 
-- **Baseline hiện hành:** `00_CONTRACT v2.1` + `CR-01..05` + `W2_W3_TEAM_Master_Baseline v1.0` (đã hợp nhất các quyết định cụ thể hóa kỹ thuật triển khai).
+- **Baseline hiện hành:** `00_CONTRACT v2.1` + `CR-01..05` + [W2_W3_TEAM_Master_Baseline_v1.md](./docs/W2_W3_TEAM_Master_Baseline_v1.md) (đã hợp nhất các quyết định cụ thể hóa kỹ thuật triển khai và quy ước phối hợp nhóm).
 - **Nguyên tắc thẩm quyền:**
   - **TV1 (BA & Team Leader):** phê duyệt mọi thay đổi quy tắc nghiệp vụ, Use Case, phạm vi MVP, state model và quyết định hợp nhất vào `main`.
   - **TV3 (Technical Architecture) & TV4 (Data & API):** đồng thẩm định mọi thay đổi kỹ thuật (API contract, DTO, schema DB, transaction, idempotency).

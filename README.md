@@ -2,7 +2,7 @@
 
 Ứng dụng web phục vụ quy trình vận hành bàn tại nhà hàng bia hơi theo thời gian thực trên hai thiết bị: giao diện **Mobile** cho nhân viên chạy bàn (`WAITER`) và giao diện **Desktop** cho quản lý (`MANAGER`, mô phỏng cả Bếp/Quầy bia và Thu ngân).
 
-> **Tài liệu nguồn chuẩn:** [CONTRACT.md](./CONTRACT.md) · **Quy trình cộng tác Git:** [CONTRIBUTING.md](./CONTRIBUTING.md) · **Hướng dẫn Coding Agent:** [AGENTS.md](./AGENTS.md) · **Lịch sử thay đổi:** [CHANGELOG.md](./CHANGELOG.md)
+> **Tài liệu nguồn chuẩn:** [CONTRACT.md](./CONTRACT.md) · **Baseline chốt chung W2–W3:** [docs/W2_W3_TEAM_Master_Baseline_v1.md](./docs/W2_W3_TEAM_Master_Baseline_v1.md) · **Quy trình cộng tác Git:** [CONTRIBUTING.md](./CONTRIBUTING.md) · **Hướng dẫn Coding Agent:** [AGENTS.md](./AGENTS.md) · **Lịch sử thay đổi:** [CHANGELOG.md](./CHANGELOG.md)
 
 ---
 
@@ -132,7 +132,8 @@ PT-TKHT/
 │   ├── package.json
 │   └── package-lock.json
 ├── docs/
-│   └── mock-data.json           # Ví dụ request/response sinh tự động từ MockServer
+│   ├── W2_W3_TEAM_Master_Baseline_v1.md  # Hồ sơ chốt chung Tuần 2 & Kickoff Tuần 3 (quy ước nhóm)
+│   └── mock-data.json                    # Ví dụ request/response sinh tự động từ MockServer
 ├── scripts/
 │   ├── check-contract.mjs       # Kiểm đồng bộ FE/BE contract & DTO
 │   └── gen-mock-data.ts         # Sinh lại docs/mock-data.json từ MockServer

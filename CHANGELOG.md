@@ -7,7 +7,7 @@ Mọi thay đổi đáng chú ý đối với hợp đồng hệ thống (`CONTR
 ### Architecture & Repository Structure
 - Hợp nhất scaffold kỹ thuật từ `feature/TV3-02-api-contract-scaffold` vào nền tảng **Modular Monolith** gồm đúng 4 business modules: `tables`, `ordering`, `service`, `billing` trên cả `frontend/src/modules/` và `backend/src/modules/`.
 - Gom các thành phần dùng chung xuyên module về `frontend/src/shared/` và `backend/src/shared/` (contract, DTO, HTTP middleware, idempotency payload hashing, API client, polling hooks, UI primitives).
-- Hợp nhất tài liệu hệ thống vào bộ tài liệu gốc duy nhất: `README.md`, `CONTRACT.md`, `AGENTS.md`, `CONTRIBUTING.md`, `CHANGELOG.md` và `.github/pull_request_template.md`.
+- Hợp nhất tài liệu hệ thống vào bộ tài liệu gốc (`README.md`, `CONTRACT.md`, `AGENTS.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `.github/pull_request_template.md`) và bổ sung `docs/W2_W3_TEAM_Master_Baseline_v1.md` làm tài liệu đối chiếu quy ước chung của nhóm.
 - Loại bỏ tài liệu trùng lặp (`docs/00_CONTRACT_v2.0.md`, `docs/api-contract.md`) sau khi toàn bộ quy tắc hợp lệ đã được hợp nhất vào `CONTRACT.md` (lịch sử vẫn được bảo toàn trong Git).
 
 ### Contract & Business Rule Alignment (v2.0 → v2.1 + CR-01..05 + A.8)
