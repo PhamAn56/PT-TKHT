@@ -19,7 +19,6 @@ import {
   countPendingItems,
   countServedItems,
   deriveTableStatus,
-  isPending,
   lineTotal,
   type ErrorCode,
   type OrderItemStatus,
