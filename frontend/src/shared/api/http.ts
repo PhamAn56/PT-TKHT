@@ -38,21 +38,53 @@ export type Transport = (
 const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
 export const API_BASE = env.VITE_API_BASE_URL ?? '/api/v1';
 
-export const fetchTransport: Transport = async (method, path, headers, body, signal) => {
-  let res: Response;
+/**
+ * Thời gian chờ tối đa 1 request. Hết giờ → NETWORK_ERROR (không phải AbortError) để
+ * useIdempotentAction GIỮ key và người dùng retry an toàn (CONTRACT §14).
+ */
+export const REQUEST_TIMEOUT_MS = Number(env.VITE_REQUEST_TIMEOUT_MS ?? 10_000);
+
+/** Body không phải JSON (vd. proxy Vite trả 500/502 rỗng khi BE tắt) → null, không ném SyntaxError. */
+function parseJsonSafe(text: string): unknown {
+  if (!text) return null;
   try {
-    res = await fetch(API_BASE.replace(/\/api\/v1$/, '') + path, {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+export const fetchTransport: Transport = async (method, path, headers, body, signal) => {
+  // Gộp signal của caller (polling hủy request cũ) với bộ hẹn giờ timeout.
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    ctrl.abort();
+  }, REQUEST_TIMEOUT_MS);
+  const onCallerAbort = () => ctrl.abort();
+  if (signal?.aborted) ctrl.abort();
+  else signal?.addEventListener('abort', onCallerAbort, { once: true });
+
+  try {
+    const res = await fetch(API_BASE.replace(/\/api\/v1$/, '') + path, {
       method,
       headers: { 'Content-Type': 'application/json', ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal,
+      signal: ctrl.signal,
     });
+    const text = await res.text();
+    return { status: res.status, body: parseJsonSafe(text) };
   } catch (e) {
+    if (timedOut) {
+      throw new ApiError(0, 'NETWORK_ERROR', 'Máy chủ phản hồi quá lâu, vui lòng thử lại');
+    }
     if ((e as Error).name === 'AbortError') throw e;
     throw new ApiError(0, 'NETWORK_ERROR', 'Không kết nối được máy chủ (kiểm tra Wi-Fi / IP laptop)');
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onCallerAbort);
   }
-  const text = await res.text();
-  return { status: res.status, body: text ? JSON.parse(text) : null };
 };
 
 let mockSingleton: MockServer | null = null;
@@ -75,6 +107,10 @@ export async function request<T>(method: string, path: string, opts: RequestOpti
   if (res.status >= 400) {
     const e = (res.body as ApiErrorBody | null)?.error;
     throw new ApiError(res.status, e?.code ?? 'UNKNOWN_ERROR', e?.message ?? `HTTP ${res.status}`);
+  }
+  // Thành công phải đúng wrapper { data } (CONTRACT §10); nếu không, báo lỗi rõ thay vì để màn hình đọc undefined.
+  if (typeof res.body !== 'object' || res.body === null || !('data' in res.body)) {
+    throw new ApiError(res.status, 'UNKNOWN_ERROR', `Phản hồi HTTP ${res.status} không đúng định dạng { data }`);
   }
   return res.body as T;
 }
