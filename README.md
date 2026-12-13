@@ -199,7 +199,20 @@ Không commit file `.env` chứa thông tin cấu hình cục bộ hoặc bí m�
 
 ---
 
-## 10. Quy trình phát triển & Phân công nhóm
+## 10. Kiểm tra chất lượng tự động (GitHub Actions CI)
+
+Kho lưu trữ sử dụng workflow [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) (**PR Quality Checks**) làm cổng kiểm soát chất lượng trước khi merge vào `main`:
+
+- **Contract Check:** Kiểm tra đồng bộ `contract.ts` và `dto.ts` giữa Frontend và Backend (`node scripts/check-contract.mjs`).
+- **Frontend Check:** `npm ci` → `npm run typecheck` → `npm test` → `npm run build` (Node.js 22).
+- **Backend Check:** `npm ci` → `npm run typecheck` → `npm test` (Node.js 22).
+- **Merge Gate:** Tổng hợp bắt buộc — chỉ vượt qua khi cả 3 job trên đều thành công (`success`).
+
+Chi tiết quy trình cập nhật nhánh, xử lý xung đột và đọc log CI xem tại [CONTRIBUTING.md](./CONTRIBUTING.md).
+
+---
+
+## 11. Quy trình phát triển & Phân công nhóm
 
 Xem chi tiết quy trình nhánh, commit và Pull Request tại [CONTRIBUTING.md](./CONTRIBUTING.md).
 
