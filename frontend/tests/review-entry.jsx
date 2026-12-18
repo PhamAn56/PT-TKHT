@@ -1,3 +1,5 @@
+import { useState, useEffect } from 'react';
+import { Modal, RefreshMenu } from './src/shared/components/common';
 import { createRoot } from 'react-dom/client';
 import { App } from './src/App';
 import { MockServer } from './src/mock/mockServer';
@@ -7,12 +9,17 @@ import { saveDraft, loadDraft } from './src/shared/api/hooks';
 const mode = document.body.dataset.mode;
 const db = new MockServer();
 const name = 'bh.review.' + mode;
-let history = loadDraft(name);
+const restored = location.hash === '#/reset-demo';
+let history = restored ? null : loadDraft(name);
 if (!history || !location.hash) {
   history = [];
-  for (let i = 1; i <= 9; i++) {
-    saveDraft('bh.cart.' + i, null);
-    for (const a of ['orders', 'payments']) saveDraft('bh.intent.' + a + '/' + i, null);
+  // Session numbers increase as tables are opened again. Clear only this tab's demo drafts.
+  try {
+    for (const key of Object.keys(sessionStorage)) {
+      if (/^bh\.(cart\.|intent\.(orders|payments)\/)\d+$/.test(key)) saveDraft(key, null);
+    }
+  } catch {
+    // Without sessionStorage, reloading already clears in-memory drafts.
   }
   let n = 0;
   function add(method, path, body, manager = false) {
@@ -84,8 +91,8 @@ if (!history || !location.hash) {
       ],
       note: 'Mang bia ra trước',
     });
-  location.hash =
-    mode === 'Gio_hang' ? '/m/sessions/2/order' : mode === 'Desktop' ? '/admin/tables' : '/m/tables';
+  const home = mode === 'Gio_hang' ? '/m/sessions/2/order' : mode === 'Desktop' ? '/admin/tables' : '/m/tables';
+  window.history.replaceState(null, '', '#' + home);
 } else history.forEach((r) => db.handle(r));
 setCurrentAccount(location.hash.startsWith('#/admin') ? 'manager-1' : 'waiter-1');
 setTransport(async (method, path, headers, body) => {
@@ -122,4 +129,41 @@ setTransport(async (method, path, headers, body) => {
   }
   return res;
 });
-createRoot(document.getElementById('root')).render(<App />);
+function Review() {
+  const [refresh, choose] = useState(null);
+  const [message, announce] = useState(restored ? 'Đã khôi phục dữ liệu ban đầu.' : '');
+  useEffect(() => {
+    if (!message) return;
+    const timer = setTimeout(() => announce(''), 2200);
+    return () => clearTimeout(timer);
+  }, [message]);
+
+  function restore() {
+    // Restart the isolated mock, even when browser storage is disabled.
+    window.history.replaceState(null, '', '#/reset-demo');
+    location.reload();
+  }
+  return (
+    <RefreshMenu.Provider value={(fn) => choose(() => fn)}>
+      <App />
+      {refresh && (
+        <Modal title="Làm mới dữ liệu" close={() => choose(null)}>
+          <p>Tải lại để xem dữ liệu mới nhất và giữ các thay đổi của bạn.</p>
+          <button className="wide primary" onClick={() => { choose(null); refresh(); }}>
+            Tải lại dữ liệu
+          </button>
+          <hr style={{border: 0, borderTop: '1px solid #dce6ef', margin: '20px 0 14px'}} />
+          <b>Muốn thử lại từ đầu?</b>
+          <p>Khôi phục sẽ xóa các thay đổi về bàn, món và thanh toán trong bản chạy thử này, rồi đưa bạn về {mode === 'Gio_hang' ? 'giỏ hàng B02 ban đầu' : 'sơ đồ bàn ban đầu'}.</p>
+          <button className="wide danger" onClick={restore}>Khôi phục ban đầu</button>
+        </Modal>
+      )}
+      {message && <div role="status" style={{
+        position:'fixed', bottom:'20px', left:'50%', transform:'translateX(-50%)', zIndex:20,
+        background:'#145735', color:'#fff', padding:'10px 16px', borderRadius:9,
+        pointerEvents:'none', width:'max-content', maxWidth:'94vw',
+      }}>{message}</div>}
+    </RefreshMenu.Provider>
+  );
+}
+createRoot(document.getElementById('root')).render(<Review />);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, ApiError, errorMessageVI, getCurrentAccount, usePolling } from '../api';
 import type { OrderItemStatus } from '../contract';
@@ -125,6 +125,9 @@ function Choose({ desk, order, close }: { desk: boolean; order: boolean; close: 
     </Modal>
   );
 }
+// Only the standalone review entry provides a reset option.
+export const RefreshMenu = createContext<((refresh: () => void) => void) | null>(null);
+
 export function Frame({
   desk = false,
   tab,
@@ -142,6 +145,7 @@ export function Frame({
   children: ReactNode;
   sub?: ReactNode;
 }) {
+  const openMenu = useContext(RefreshMenu);
   const [pick, setPick] = useState<number>();
   const base = desk ? '/admin' : '/m';
   const acc = getCurrentAccount();
@@ -190,7 +194,7 @@ export function Frame({
             {sub}
           </div>
           {refresh && (
-            <button onClick={refresh} aria-label="Làm mới">
+            <button onClick={openMenu ? () => openMenu(refresh) : refresh} aria-label="Làm mới">
               <Icon name="refresh" />
               <span>Làm mới</span>
             </button>

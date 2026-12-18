@@ -38,3 +38,7 @@ Từ cửa sổ lệnh thứ hai, chạy `python tests/flow.py` khi server còn 
 - UC-04 dùng API-06, 07. MANAGER chế biến và báo hết. WAITER xác nhận đã phục vụ toàn dòng trên M-02.
 - UC-07 dùng API-05, 08, 09, 10. API-11 chỉ dành cho phiên đủ điều kiện đóng không thanh toán. Hai cờ từ summary điều khiển yêu cầu bill và đóng rỗng. DTO hiện tại không có canPay. D-03 kiểm tra BILL_REQUESTED, payment, sessionStatus và blockingItemCount trước khi xác nhận. Backend quyết định cuối cùng.
 - Nhờ TV3 review App.tsx và shared/api, TV5 chạy lại với PostgreSQL khi TV3/TV4 đã gắn service. Không dùng số đo mock để kết luận độ trễ thật.
+
+## Khôi phục bản chạy thử
+
+Trong ba file HTML độc lập, bấm Làm mới rồi chọn Tải lại dữ liệu để giữ thay đổi, hoặc Khôi phục ban đầu để bỏ các thay đổi và quay về trạng thái ban đầu của file hiện tại. Lệnh khôi phục chỉ áp dụng cho bản thử trong tab này. Không có thao tác đặt lại trên máy chủ LAN hoặc Backend thật. Để kiểm thử sau khi tạo file bằng `node tests/review.mjs review`, chạy `python tests/reset.py review` trong thư mục frontend.
