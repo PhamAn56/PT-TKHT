@@ -15,7 +15,7 @@ export function usePolling<T>(fetcher: (signal: AbortSignal) => Promise<T>, deps
   const [loading, setLoading] = useState(true);
   const fetcherRef = useRef(fetcher);
   fetcherRef.current = fetcher;
-  const tickRef = useRef<() => void>(() => {});
+  const tickRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -26,25 +26,33 @@ export function usePolling<T>(fetcher: (signal: AbortSignal) => Promise<T>, deps
       clearTimeout(timer);
       if (document.hidden) return; // tab ẩn → dừng
       ctrl?.abort();
-      ctrl = new AbortController();
+      const active = new AbortController();
+      ctrl = active;
       try {
         const d = await fetcherRef.current(ctrl.signal);
-        if (alive) {
+        if (alive && ctrl === active) {
           setData(d);
           setError(null);
         }
       } catch (e) {
         if ((e as Error).name === 'AbortError') return;
-        if (alive) setError(e instanceof ApiError ? e : new ApiError(0, 'UNKNOWN_ERROR', String(e)));
+        if (alive && ctrl === active)
+          setError(e instanceof ApiError ? e : new ApiError(0, 'UNKNOWN_ERROR', String(e)));
       } finally {
-        if (alive) {
+        if (alive && ctrl === active) {
           setLoading(false);
           timer = setTimeout(tick, POLL_INTERVAL_MS);
         }
       }
     };
     tickRef.current = tick;
-    const onVis = () => !document.hidden && tick();
+    const onVis = () => {
+      if (document.hidden) {
+        clearTimeout(timer);
+        ctrl?.abort();
+        ctrl = undefined;
+      } else void tick();
+    };
     document.addEventListener('visibilitychange', onVis);
     tick();
     return () => {
@@ -61,35 +69,74 @@ export function usePolling<T>(fetcher: (signal: AbortSignal) => Promise<T>, deps
   return { data, error, loading, refresh };
 }
 
-export function useIdempotentAction<A extends unknown[], R>(
-  action: (idempotencyKey: string, ...args: A) => Promise<R>,
-) {
-  const keyRef = useRef(newIdempotencyKey());
-  // Ref (không phải state) để chặn bấm đúp trong cùng 1 lần render: state `pending` chỉ cập nhật ở render sau.
-  const inFlightRef = useRef(false);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<ApiError | null>(null);
-
-  const run = useCallback(
-    async (...args: A): Promise<R | undefined> => {
-      if (inFlightRef.current) return undefined; // chặn bấm đúp phía client
-      inFlightRef.current = true;
-      setPending(true);
-      setError(null);
-      try {
-        const r = await action(keyRef.current, ...args);
-        keyRef.current = newIdempotencyKey(); // lần gửi sau là ý định mới
-        return r;
-      } catch (e) {
-        // lỗi mạng: GIỮ key để retry an toàn; lỗi nghiệp vụ 4xx: cũng giữ (server chưa lưu gì)
-        setError(e instanceof ApiError ? e : new ApiError(0, 'UNKNOWN_ERROR', String(e)));
-        return undefined;
-      } finally {
-        inFlightRef.current = false;
-        setPending(false);
-      }
-    },
-    [action],
-  );
-  return { run, pending, error };
+// Snapshot scoped by endpoint and session. Keep a fallback for blocked storage.
+const memory = new Map<string, string>();
+export function saveDraft(key: string, value: unknown) {
+  const json = JSON.stringify(value);
+  if (value === null) memory.delete(key);
+  else memory.set(key, json);
+  try {
+    if (value === null) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, json);
+  } catch {
+    /* Private browsing */
+  }
+}
+export function loadDraft<T>(key: string): T | null {
+  try {
+    return JSON.parse(memory.get(key) ?? sessionStorage.getItem(key) ?? 'null');
+  } catch {
+    return null;
+  }
+}
+type Snapshot<T> = { key: string; body: T };
+const sending = new Set<string>();
+export function useIdempotentAction<T, R>(scope: string, action: (key: string, body: T) => Promise<R>) {
+  const slot = 'bh.intent.' + scope;
+  const [snap, setSnap] = useState(() => loadDraft<Snapshot<T>>(slot));
+  const [pending, setPending] = useState(false),
+    [error, setError] = useState<unknown>();
+  function store(next: Snapshot<T> | null) {
+    saveDraft(slot, next);
+    setSnap(next);
+  }
+  async function run(body: T) {
+    if (sending.has(slot)) return;
+    sending.add(slot);
+    setPending(true);
+    setError(null);
+    const prior = loadDraft<Snapshot<T>>(slot);
+    const frozen = prior ?? { key: newIdempotencyKey(), body: JSON.parse(JSON.stringify(body)) as T };
+    store(frozen);
+    try {
+      const res = await action(frozen.key, frozen.body);
+      store(null);
+      return res;
+    } catch (e) {
+      // A rejected retry need not prove that an earlier write failed.
+      if (
+        e instanceof ApiError &&
+        e.status >= 400 &&
+        e.status < 500 &&
+        e.status !== 408 &&
+        e.code !== 'UNKNOWN_ERROR' &&
+        (!prior ||
+          [
+            'SESSION_NOT_OPEN',
+            'SESSION_NOT_BILL_REQUESTED',
+            'MENU_ITEM_UNAVAILABLE',
+            'PAYMENT_ALREADY_EXISTS',
+            'VALIDATION_ERROR',
+            'ITEMS_NOT_SERVED',
+            'SESSION_EMPTY',
+          ].includes(e.code))
+      )
+        store(null);
+      setError(e);
+    } finally {
+      sending.delete(slot);
+      setPending(false);
+    }
+  }
+  return { run, pending, error, snap, clearError: () => setError(null) };
 }

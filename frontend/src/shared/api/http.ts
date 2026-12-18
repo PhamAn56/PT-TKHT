@@ -109,12 +109,54 @@ export async function request<T>(method: string, path: string, opts: RequestOpti
     throw new ApiError(res.status, e?.code ?? 'UNKNOWN_ERROR', e?.message ?? `HTTP ${res.status}`);
   }
   // Thành công phải đúng wrapper { data } (CONTRACT §10); nếu không, báo lỗi rõ thay vì để màn hình đọc undefined.
-  if (typeof res.body !== 'object' || res.body === null || !('data' in res.body)) {
-    throw new ApiError(res.status, 'UNKNOWN_ERROR', `Phản hồi HTTP ${res.status} không đúng định dạng { data }`);
+  if (typeof res.body !== 'object' || res.body === null || !('data' in res.body) || res.body.data == null) {
+    throw new ApiError(
+      res.status,
+      'UNKNOWN_ERROR',
+      `Phản hồi HTTP ${res.status} không đúng định dạng { data }`,
+    );
+  }
+  if (opts.idempotencyKey) {
+    const d = res.body.data as {
+      id?: number;
+      sessionId?: number;
+      items?: unknown[];
+      roundNumber?: number;
+      payment?: { id: number; status: string; sessionId: number; method: string };
+      session?: { id: number; status: string };
+    } | null;
+    const id = Number(path.split('/')[2]);
+    const valid = path.endsWith('/orders')
+      ? d?.sessionId === id &&
+        Number.isInteger(d.id) &&
+        Number.isInteger(d.roundNumber) &&
+        Array.isArray(d.items) &&
+        d.items.length > 0 &&
+        d.items.length === (opts.body as { items: unknown[] }).items.length &&
+        d.items.every(
+          (i) => i != null && typeof i === 'object' && 'id' in i && 'orderId' in i && i.orderId === d.id,
+        )
+      : d?.session?.id === id &&
+        d.session.status === 'CLOSED' &&
+        d.payment?.sessionId === id &&
+        d.payment.status === 'PAID' &&
+        !!d.payment.id &&
+        d.payment.method === (opts.body as { method: string }).method;
+    if (res.status !== 201 || !valid)
+      throw new ApiError(0, 'UNKNOWN_ERROR', 'Chưa xác minh được kết quả gửi.');
   }
   return res.body as T;
 }
 
 export function newIdempotencyKey(): string {
-  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const uuid = globalThis.crypto?.randomUUID?.();
+  if (uuid) return uuid;
+  // randomUUID may be unavailable on plain HTTP on the restaurant LAN.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  return Array.from(
+    bytes,
+    (b, i) => ([4, 6, 8, 10].includes(i) ? '-' : '') + b.toString(16).padStart(2, '0'),
+  ).join('');
 }
