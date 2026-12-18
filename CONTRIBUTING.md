@@ -2,13 +2,24 @@
 
 Kho lưu trữ `PT-TKHT` áp dụng quy trình **feature-branch gọn nhẹ** xoay quanh một nhánh tích hợp ổn định duy nhất là `main`.
 
-## 1. Quy ước nhánh (Branching)
+## 1. Quy ước nhánh (Branching) — Chính sách 1 nhánh chính / thành viên (M0–M5)
 
 - **`main`**: Nhánh ổn định duy nhất. Không push trực tiếp vào `main`.
-- **Chiến lược nhánh từ Tuần 4 (xem [W4_Implementation_Baseline_v1.md](./docs/W4_Implementation_Baseline_v1.md)):**
-  - Tái sử dụng các nhánh làm việc hiện có của từng mảng (`feature/TV4-database-schema`, `feature/TV3-04-sequence-architecture`, `feature/integration-fe-be`, `feature/TV5_QA_BAO_CAO`, và nhánh Frontend của TV2).
-  - **Không** tạo nhánh riêng cho từng Use Case hoặc từng file repository; tránh tạo thêm nhánh sống lâu dài (`develop`, `release`, …).
-  - Khi hai thành viên cùng phối hợp trên một nhánh tích hợp (ví dụ TV3 và TV4 trên `feature/integration-fe-be`), luôn `git pull` trước khi làm, tuân thủ bảng quyền sở hữu file ở Mục 2 và tách commit rõ theo phạm vi trách nhiệm.
+- **Nguyên tắc chống phân mảnh nhánh từ Tuần 4 (xem [W4_Implementation_Baseline_v1.md](./docs/W4_Implementation_Baseline_v1.md)):**
+  - **Mỗi thành viên chỉ sử dụng duy nhất 1 nhánh phát triển chính xuyên suốt các mốc `M0–M5`** và tái sử dụng lại nhánh đó cho các vòng PR tiếp theo (sau mỗi lần merge vào `main`, kéo `origin/main` về nhánh của mình và làm tiếp).
+  - **Không** tạo nhánh mới theo từng Use Case, từng milestone, từng file repository hay từng bản sửa nhỏ.
+  - **Không** tạo thêm nhánh sống lâu dài (`develop`, `release`, …).
+  - Nhánh tài liệu/chuyên đề tạm thời (như `docs/w4-implementation-baseline`, `feature/TV3-04-sequence-architecture`) phải được xóa sau khi đã review, merge đầy đủ vào `main` và xác minh nội dung trên `main`.
+
+| Thành viên | Nhánh phát triển chính xuyên suốt M0–M5 | Ghi chú sử dụng |
+|---|---|---|
+| **TV1 — An** | Nhánh tài liệu/CI tạm khi cần (hiện tại: `docs/w4-implementation-baseline`) | Xóa sau khi merge & xác minh trên `main`; không push thẳng lên `main` |
+| **TV2 — Thanh** | Dùng nhánh hiện có hoặc tạo **tối đa 1** nhánh Frontend (vd: `feature/TV2-frontend-ui`) | Tái sử dụng xuyên suốt M0–M5 cho toàn bộ 6 màn hình |
+| **TV3 — Huy** | `feature/integration-fe-be` | Nhánh chính cho Backend Business Service & tích hợp; riêng `feature/TV3-04-sequence-architecture` giữ đến khi merge xong UML rồi xóa |
+| **TV4 — Hữu Việt** | `feature/TV4-database-schema` | Tái sử dụng xuyên suốt M0–M5 cho Database, migration, seed & Repository/Data Access |
+| **TV5 — Đức Anh** | `feature/TV5_QA_BAO_CAO` | Tái sử dụng xuyên suốt M0–M5 cho QA, test case, RTM & tài liệu kiểm thử |
+
+- Khi TV3 và TV4 phối hợp tích hợp Backend trên cùng nhánh `feature/integration-fe-be`, luôn `git pull` trước khi làm, tuân thủ bảng quyền sở hữu file ở Mục 2 và tách commit rõ theo phạm vi trách nhiệm.
 
 ## 2. Quyền sở hữu & Phối hợp
 
