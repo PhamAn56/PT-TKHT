@@ -26,7 +26,7 @@
 | 6 | Chương 2, Mục 2.4: User Flow & Screen Map | 6 route (M-01..M-03, D-01..D-03), luồng chính/ngoại lệ, trạng thái disabled/nút ẩn theo quyền, sơ đồ User Flow | TV2 (Thanh) | W2_TV2_UserFlow_ScreenMap_v2 | Tuần 4 đầu | Chờ bàn giao |
 | 7 | Chương 2, Mục 2.5: Ma trận truy vết (RTM) | RTM tóm tắt: FR/RB ↔ UC ↔ BR/DEC ↔ API ↔ DEMO/TC chuẩn ↔ TC chi tiết ↔ Trạng thái design/execution, link file Excel đầy đủ | TV5 (Đức Anh) | TV5-02_Ma_tran_truy_vet_yeu_cau.xlsx, TV5-03, TV5-04 | Tuần 4 đầu | TV5 tự làm |
 | 8 | Chương 3, Mục 3.1: Component Diagram | Sơ đồ Component: React App, API Client, Express Middleware/Routes/Services, PostgreSQL, Mock mode riêng (nguồn PlantUML + ảnh) | TV3 (Huy) | W2_TV3_ComponentDiagram_v2 | Tuần 4 đầu | Chờ bàn giao |
-| 9 | Chương 3, Mục 3.2: State Diagram | Sơ đồ State: 6 trạng thái OrderItem, 3 trạng thái DiningSession, guard/role đúng Convention 2.3, Table là trạng thái suy ra (nguồn PlantUML + ảnh) | TV3 (Huy) | W2_TV3_StateDiagram_v2 | Tuần 4 đầu | Chờ bàn giao |
+| 9 | Chương 3, Mục 3.2: State Diagram | Sơ đồ State: 6 trạng thái OrderItem, 3 trạng thái DiningSession, guard/role đúng Convention 2.3, Table là trạng thái suy ra (nguôn PlantUML + ảnh) | TV3 (Huy) | W2_TV3_StateDiagram_v2 | Tuần 4 đầu | Chờ bàn giao |
 | 10 | Chương 3, Mục 3.3: Sequence Diagram | Sequence các luồng chính: Mở bàn, Gọi món (idempotency), Bếp cập nhật, Phục vụ, Yêu cầu bill, Thanh toán CASH/TRANSFER, Đóng không thanh toán, Race condition | TV3 (Huy) | TV3-04 Sequence Diagram | Tuần 4 đầu | Chờ bàn giao |
 | 11 | Chương 3, Mục 3.4: ERD & Entity Spec | ERD v2: 6 thực thể, partial unique index, idempotency_keys bảng hạ tầng, Entity Spec chi tiết (nguồn + ảnh) | TV4 (Hữu Việt) | W2_TV4_ERD_v2, W2_TV4_EntitySpec_v2 | Tuần 4 đầu | Chờ bàn giao |
 | 12 | Chương 3, Mục 3.5: Data Dictionary | Data Dictionary v2: kiểu/độ dài/default, ENUM, guest_count, quantity, note, reject_reason, closed_at, round_number, unit_price_snapshot, derived fields | TV4 (Hữu Việt) | W2_TV4_Data_Dictionary_v2 | Tuần 4 đầu | Chờ bàn giao |
@@ -69,7 +69,7 @@
 |-----|----------------|----------------------|
 | 3.1 | Component Diagram: 1 React App, API Client, Express Middleware/Routes/Services, PostgreSQL, Mock mode riêng | [TV3 chèn sơ đồ Component (nguồn PlantUML + ảnh) tại đây] |
 | 3.2 | State Diagram: 6 trạng thái OrderItem, 3 trạng thái DiningSession, guard/role đúng Convention 2.3, Table chỉ là trạng thái suy ra | [TV3 chèn sơ đồ State (nguôn PlantUML + ảnh) tại đây] |
-| 3.3 | Activity Diagram (AD-01..03): Luồng Mở bàn — Gọi món — Thanh toán (AD-01), Luồng Bếp — Phục vụ — Hủy món (AD-02), Luồng Đóng bàn / Đóng không thanh toán (AD-03) — swimlane theo role (WAITER/MANAGER/KITCHEN) | [TV1 chèn Activity Diagram PlantUML + ảnh tại đây] |
+| 3.3 | Activity Diagram (AD-01..03): AD-01 Quy trình tổng quan End-to-End, AD-02 Quy trình gọi món, AD-03 Thanh toán và kết thúc phiên — swimlane theo 2 role (WAITER/MANAGER) | [TV1 chèn Activity Diagram PlantUML + ảnh tại đây] |
 | 3.4 | Sequence Diagram các luồng chính: Mở bàn, Gọi món (idempotency), Bếp cập nhật, Phục vụ, Yêu cầu bill, Thanh toán CASH/TRANSFER, Đóng không thanh toán, Race condition | [TV3 chèn Sequence Diagram (TV3-04) tại đây] |
 | 3.5 | ERD & Entity Spec: 6 thực thể (Table, DiningSession, Order, OrderItem, MenuItem, Payment), partial unique index, idempotency_keys bảng hạ tầng | [TV4 chèn ERD v2 (nguôn + ảnh) & Entity Spec tại đây] |
 | 3.6 | Data Dictionary: kiểu/độ dài/default, ENUM, guest_count, quantity, note, reject_reason, closed_at, round_number, unit_price_snapshot, derived fields | [TV4 chèn Data Dictionary v2 đầy đủ tại đây] |
@@ -99,7 +99,7 @@
 | 5.1 | Tóm tắt sản phẩm đã nghiệm thu: 7 UC, 11 API, 6 màn hình, **% coverage FR MVP (điền sau khi có evidence TV5-06)**, test Pass/Fail có evidence | [TV1/TV5 tổng hợp tại đây] |
 | 5.2 | Điểm mạnh: Truy vết đầy đủ, idempotency đúng chuẩn, atomicity DB, responsive thật 2 thiết bị, convention chặt chẽ | [TV5 tự viết] |
 | 5.3 | Hạn chế & Technical Debt: Mock chỉ dev, BE scaffold 501, chưa có login thật/audit/kho, polling không SLA tuyệt đối | [TV3/TV4/TV5 đóng góp tại đây] |
-| 5.4 | Hướng phát triển (Post-MVP): UC-06a mở rộng, Chuyển/gộp bàn, VAT/giảm giá, Audit log, Quản trị 5 role, QR gateway thật, WebSocket thay polling | [TV1 chèn roadmap tại đây] |
+| 5.4 | Hướng phát triển (Post-MVP): Chuyển/gộp bàn, VAT/giảm giá, Audit log, Quản trị 5 role, chuyển khoản TRANSFER gateway thật, WebSocket thay polling | [TV1 chèn roadmap tại đây] |
 | 5.5 | Phụ lục: Convention v2.1, Change Log, API Contract, RTM Excel, Test Case Excel, Evidence zip, GitHub repo manifest | [TV1 chèn danh sách phụ lục & link tại đây] |
 
 ---
