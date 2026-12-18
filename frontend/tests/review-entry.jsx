@@ -10,8 +10,9 @@ const mode = document.body.dataset.mode;
 const db = new MockServer();
 const name = 'bh.review.' + mode;
 const restored = location.hash === '#/reset-demo';
+const tableHome = mode === 'Desktop' ? '/admin/tables' : '/m/tables';
 let history = restored ? null : loadDraft(name);
-if (!history || !location.hash) {
+if (!history || (!location.hash && history.length > 0)) {
   history = [];
   // Session numbers increase as tables are opened again. Clear only this tab's demo drafts.
   try {
@@ -21,6 +22,17 @@ if (!history || !location.hash) {
   } catch {
     // Without sessionStorage, reloading already clears in-memory drafts.
   }
+  if (!restored) seedExampleOrders();
+  saveDraft(name, history);
+  const home = !restored && mode === 'Gio_hang' ? '/m/sessions/2/order' : tableHome;
+  window.history.replaceState(null, '', '#' + home);
+} else {
+  history.forEach((r) => db.handle(r));
+  if (!location.hash) window.history.replaceState(null, '', '#' + tableHome);
+}
+
+// New MockServer instances already include tables and menu, with no open sessions.
+function seedExampleOrders() {
   let n = 0;
   function add(method, path, body, manager = false) {
     const request = {
@@ -82,7 +94,6 @@ if (!history || !location.hash) {
     [8, 2, 1],
     [11, 2, 2],
   ]);
-  saveDraft(name, history);
   if (mode === 'Gio_hang')
     saveDraft('bh.cart.2', {
       lines: [
@@ -91,9 +102,7 @@ if (!history || !location.hash) {
       ],
       note: 'Mang bia ra trước',
     });
-  const home = mode === 'Gio_hang' ? '/m/sessions/2/order' : mode === 'Desktop' ? '/admin/tables' : '/m/tables';
-  window.history.replaceState(null, '', '#' + home);
-} else history.forEach((r) => db.handle(r));
+}
 setCurrentAccount(location.hash.startsWith('#/admin') ? 'manager-1' : 'waiter-1');
 setTransport(async (method, path, headers, body) => {
   const r = { method, path, headers, body };
@@ -131,7 +140,7 @@ setTransport(async (method, path, headers, body) => {
 });
 function Review() {
   const [refresh, choose] = useState(null);
-  const [message, announce] = useState(restored ? 'Đã khôi phục dữ liệu ban đầu.' : '');
+  const [message, announce] = useState(restored ? 'Tất cả bàn đã trống.' : '');
   useEffect(() => {
     if (!message) return;
     const timer = setTimeout(() => announce(''), 2200);
@@ -153,9 +162,9 @@ function Review() {
             Tải lại dữ liệu
           </button>
           <hr style={{border: 0, borderTop: '1px solid #dce6ef', margin: '20px 0 14px'}} />
-          <b>Muốn thử lại từ đầu?</b>
-          <p>Khôi phục sẽ xóa các thay đổi về bàn, món và thanh toán trong bản chạy thử này, rồi đưa bạn về {mode === 'Gio_hang' ? 'giỏ hàng B02 ban đầu' : 'sơ đồ bàn ban đầu'}.</p>
-          <button className="wide danger" onClick={restore}>Khôi phục ban đầu</button>
+          <b>Đặt lại toàn bộ bàn</b>
+          <p>Thao tác này xóa mọi phiên, giỏ hàng, món chờ và hóa đơn trong bản chạy thử này. Sơ đồ bàn và thực đơn được giữ nguyên.</p>
+          <button className="wide danger" onClick={restore}>Đưa tất cả bàn về trống</button>
         </Modal>
       )}
       {message && <div role="status" style={{

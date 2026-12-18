@@ -25,9 +25,17 @@ with sync_playwright() as pw:
         expect(page.get_by_role('dialog')).to_be_visible()
         assert page.evaluate("document.querySelector('dialog').scrollWidth <= document.querySelector('dialog').clientWidth")
         with page.expect_navigation(wait_until='load'):
-            click('Khôi phục ban đầu')
-        expect(page.get_by_text('Đã khôi phục dữ liệu ban đầu.')).to_be_visible()
+            click('Đưa tất cả bàn về trống')
+        expect(page.get_by_text('Tất cả bàn đã trống.')).to_be_visible()
         assert page.evaluate("sessionStorage.getItem('other-app')") == 'keep'
+        assert not errors, errors
+        expect(page.locator('button.table.AVAILABLE')).to_have_count(10)
+        expect(page.locator('button.table.OCCUPIED,button.table.BILLING')).to_have_count(0)
+        assert page.locator('.stats b').all_text_contents() == ['10','10','0','0']
+        assert page.evaluate("JSON.parse(sessionStorage.getItem('bh.review.'+document.body.dataset.mode)).length") == 0
+        assert page.evaluate("Object.keys(sessionStorage).every(k=>!k.startsWith('bh.cart.')&&!k.startsWith('bh.intent.'))")
+        page.reload()
+        expect(page.locator('button.table.AVAILABLE')).to_have_count(10)
         assert not errors, errors
 
     start('Mobile', 320)
@@ -56,17 +64,29 @@ with sync_playwright() as pw:
     click('Đã thu tiền')
     page.get_by_text('Chỉ xem', exact=False).wait_for()
     reset()
-    expect(t3).to_contain_text('Chờ thanh toán')
-    t3.click()
-    expect(page.locator('aside .total')).to_contain_text('45.000')
-    print('PASS Desktop: B03 restored to waiting for payment with a total of 45000')
+    expect(t3).to_contain_text('Trống')
+    page.locator('nav').get_by_text('Bảng chế biến').click()
+    page.get_by_text('Không có món trong nhóm này.').wait_for()
+    expect(page.locator('[data-item]')).to_have_count(0)
+    page.locator('nav').get_by_text('Phiên & thanh toán').click()
+    page.get_by_text('Chưa có bàn phù hợp.').wait_for()
+    print('PASS Desktop: paid session cleared, 10 empty tables, no kitchen items and no active bills')
+
 
     start('Gio_hang', 390)
     click('Tăng Bia hơi Hà Nội')
     page.get_by_label('Ghi chú món 1').fill('Khác')
     expect(page.locator('.total')).to_contain_text('120.000')
     reset()
-    expect(page.locator('.total')).to_contain_text('105.000')
-    expect(page.get_by_label('Ghi chú món 1')).to_have_value('Ít bọt')
-    print('PASS Cart: total restored to 105000 with original quantity and notes')
+    page.locator('[data-table=B02]').click()
+    click('Xác nhận mở bàn')
+    page.get_by_text('Chưa gọi món.').wait_for()
+    page.locator('nav').get_by_text('Gọi món').click()
+    expect(page.get_by_role('button', name='Thêm Bia hơi Hà Nội')).to_be_enabled()
+    expect(page.locator('.sticky button')).to_contain_text('0 món')
+    page.locator('.sticky button').click()
+    page.get_by_text('Giỏ hàng đang trống.').wait_for()
+    expect(page.locator('.total')).to_contain_text('0 ₫')
+    reset()
+    print('PASS Cart: clean board, preserved menu, new B02 has zero cart, repeat reset works')
     browser.close()
