@@ -1,6 +1,8 @@
 /**
  * Hợp đồng tầng service hợp nhất từ 4 business modules và bản giữ chỗ 501.
- * TV4 hiện thực từng module bằng PostgreSQL + Drizzle ORM trên feature branch tương ứng.
+ * Phân công từ Tuần 4 (docs/W4_Implementation_Baseline_v1.md):
+ * - TV3 (Huy): hiện thực Business Service Layer (modules/<mod>/service.ts) và thay thế notImplementedServices theo từng milestone.
+ * - TV4 (Việt): cung cấp Repository / Data Access Layer (modules/<mod>/repository.ts) và Transaction Helper (withSessionLock) trên PostgreSQL + Drizzle ORM.
  */
 import type { BillingService } from '../modules/billing/routes.js';
 import type { OrderingService } from '../modules/ordering/routes.js';
