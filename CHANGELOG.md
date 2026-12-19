@@ -2,6 +2,21 @@
 
 Mọi thay đổi đáng chú ý đối với hợp đồng hệ thống (`CONTRACT.md`) và nền tảng kỹ thuật của kho lưu trữ `PT-TKHT` được ghi nhận tại đây.
 
+## [W4 Implementation Baseline v1.0] — 2026-12-18
+
+> **Lưu ý:** Toàn bộ hợp đồng nghiệp vụ & kỹ thuật trong `CONTRACT.md` (`v2.1` + `CR-01..05`) — bao gồm Business Rules, mã định danh (`UC`, `FR`, `BR`, `API`), 11 endpoint, DTO, Enum, Error Code, State Machine và công thức thanh toán — được **giữ nguyên không thay đổi**.
+
+### Implementation Scope & Governance (W4C-TV1-01, W4C-TV1-02, W4C-TV1-04)
+- Ban hành [docs/W4_Implementation_Baseline_v1.md](./docs/W4_Implementation_Baseline_v1.md) chính thức hóa định hướng triển khai theo chiều sâu từ Tuần 4:
+  - **4 Use Case trọng tâm:** `UC-01`, `UC-02`, `UC-04`, `UC-07`.
+  - **2 Use Case hỗ trợ bắt buộc (nối luồng E2E):** `UC-05`, `UC-06`.
+  - **2 Use Case ưu tiên triển khai sau (M5):** `UC-03`, `UC-06a` (giữ nguyên trong Contract/Baseline, không tự ý xóa).
+- Làm rõ ranh giới phân tầng Backend để tránh chồng chéo và chờ đợi giữa TV3 và TV4:
+  - **TV3 (Huy):** API Layer + **Business Service Layer** (logic nghiệp vụ, validation, phân quyền, idempotency, điều phối transaction, thay thế `notImplementedServices` theo từng milestone).
+  - **TV4 (Việt):** Database + **Repository / Data Access Layer** (Drizzle ORM, schema/migration/seed, `withSessionLock`, khóa dữ liệu, rollback, QA fixtures).
+- Chốt lộ trình cuốn chiếu **Vertical Slice (`M0–M5`)**, **Definition of Done**, **M1 Acceptance Gate** và hoàn thiện đặc tả chi tiết + 17 Acceptance Criteria cho `UC-01`.
+- Cập nhật đồng bộ [CONTRACT.md](./CONTRACT.md), [README.md](./README.md), [CONTRIBUTING.md](./CONTRIBUTING.md) và comment phân công trong `backend/src/shared/services.ts` (giữ nguyên `docs/W2_W3_TEAM_Master_Baseline_v1.md` để truy vết lịch sử).
+
 ## [Unreleased] — Modular Repository Foundation (Baseline v2.1 / Master Baseline v1.0)
 
 ### Architecture & Repository Structure

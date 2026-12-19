@@ -65,12 +65,15 @@ export function useIdempotentAction<A extends unknown[], R>(
   action: (idempotencyKey: string, ...args: A) => Promise<R>,
 ) {
   const keyRef = useRef(newIdempotencyKey());
+  // Ref (không phải state) để chặn bấm đúp trong cùng 1 lần render: state `pending` chỉ cập nhật ở render sau.
+  const inFlightRef = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
 
   const run = useCallback(
     async (...args: A): Promise<R | undefined> => {
-      if (pending) return undefined; // chặn bấm đúp phía client
+      if (inFlightRef.current) return undefined; // chặn bấm đúp phía client
+      inFlightRef.current = true;
       setPending(true);
       setError(null);
       try {
@@ -82,10 +85,11 @@ export function useIdempotentAction<A extends unknown[], R>(
         setError(e instanceof ApiError ? e : new ApiError(0, 'UNKNOWN_ERROR', String(e)));
         return undefined;
       } finally {
+        inFlightRef.current = false;
         setPending(false);
       }
     },
-    [action, pending],
+    [action],
   );
   return { run, pending, error };
 }
