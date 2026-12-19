@@ -83,17 +83,68 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: ${{ always() }}
-    needs: [contract, frontend, backend]
+    needs: [contract, frontend, backend, database]
     steps:
       - name: Require all quality checks to succeed
         env:
           CONTRACT: ${{ needs.contract.result }}
           FRONTEND: ${{ needs.frontend.result }}
           BACKEND: ${{ needs.backend.result }}
+          DATABASE: ${{ needs.database.result }}
         run: |
-          printf 'Contract: %s\nFrontend: %s\nBackend: %s\n' "$CONTRACT" "$FRONTEND" "$BACKEND"
-          if [ "$CONTRACT" != success ] || [ "$FRONTEND" != success ] || [ "$BACKEND" != success ]; then
+          printf 'Contract: %s\nFrontend: %s\nBackend: %s\nDatabase: %s\n' "$CONTRACT" "$FRONTEND" "$BACKEND" "$DATABASE"
+          if [ "$CONTRACT" != success ] || [ "$FRONTEND" != success ] || [ "$BACKEND" != success ] || [ "$DATABASE" != success ]; then
             echo 'One or more required checks failed, were cancelled, or were skipped.'
             exit 1
           fi
           echo 'All required checks passed. Leader review is still required.'
+
+  database:
+    name: Database Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: qbh_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d qbh_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/qbh_ci
+      NODE_ENV: test
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Schema drift (schema.ts khớp migration đã commit)
+        run: |
+          npx drizzle-kit generate --name ci-drift-check
+          if [ -n "$(git status --porcelain -- drizzle)" ]; then
+            echo "::error::schema.ts thay đổi nhưng chưa commit migration (npm run db:generate)"
+            git status --porcelain -- drizzle
+            exit 1
+          fi
+      - name: Apply migrations on PostgreSQL 16
+        run: npm run db:migrate
+      - name: Verify DB constraints (25 ca, mỗi ca ROLLBACK)
+        run: npm run db:verify
+      - name: HTTP + Service + PostgreSQL integration tests
+        run: npm test
