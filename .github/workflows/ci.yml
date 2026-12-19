@@ -78,21 +78,65 @@ jobs:
       - name: Unit and HTTP tests
         run: npm test
 
+  database:
+    name: Database Check (PostgreSQL 16)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: quan_bia_hoi
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d quan_bia_hoi"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/quan_bia_hoi
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Apply Drizzle migrations (PostgreSQL 16)
+        run: npm run db:migrate
+      - name: Seed QA fixtures (QA01-QA09)
+        run: npm run db:seed:qa
+      - name: Seed demo data
+        run: npm run db:seed
+      - name: Verify 25 database constraints
+        run: npm run db:verify
+
   merge-gate:
     name: Merge Gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: ${{ always() }}
-    needs: [contract, frontend, backend]
+    needs: [contract, frontend, backend, database]
     steps:
       - name: Require all quality checks to succeed
         env:
           CONTRACT: ${{ needs.contract.result }}
           FRONTEND: ${{ needs.frontend.result }}
           BACKEND: ${{ needs.backend.result }}
+          DATABASE: ${{ needs.database.result }}
         run: |
-          printf 'Contract: %s\nFrontend: %s\nBackend: %s\n' "$CONTRACT" "$FRONTEND" "$BACKEND"
-          if [ "$CONTRACT" != success ] || [ "$FRONTEND" != success ] || [ "$BACKEND" != success ]; then
+          printf 'Contract: %s\nFrontend: %s\nBackend: %s\nDatabase (PG 16): %s\n' "$CONTRACT" "$FRONTEND" "$BACKEND" "$DATABASE"
+          if [ "$CONTRACT" != success ] || [ "$FRONTEND" != success ] || [ "$BACKEND" != success ] || [ "$DATABASE" != success ]; then
             echo 'One or more required checks failed, were cancelled, or were skipped.'
             exit 1
           fi
