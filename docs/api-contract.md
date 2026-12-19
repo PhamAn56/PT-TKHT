@@ -6,7 +6,7 @@
 
 ---
 
-## 0. Trạng thái triển khai (ghi trung thực)
+## 0. Trạng thái triển khai
 
 | Hạng mục | Trạng thái |
 |---|---|
