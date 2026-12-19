@@ -176,7 +176,7 @@ export class MockServer {
         return ok(200, { data: this.closeEmpty(sessionId) }); // API-11
       }
 
-      return err('VALIDATION_ERROR', `Không có endpoint ${m} ${p}`, 404);
+      return err('ENDPOINT_NOT_FOUND', `Không có endpoint ${m} ${p}`);
     } catch (e) {
       if (e instanceof HttpError) return err(e.code, e.message);
       throw e;
@@ -309,14 +309,13 @@ export class MockServer {
 
   /** API-04 · UC-02 · BR-04, BR-05, DEC-02 */
   createOrder(sessionId: number, payload: NormalizedOrderPayload): OrderDto {
-    const s = this.session(sessionId);
+    // C05 — thứ tự lỗi khớp backend (CONTRACT §12): mọi 404 trước mọi 409, rồi mới tới tràn INT32
+    const s = this.session(sessionId); // 404 SESSION_NOT_FOUND
+    const menu = payload.items.map((l) => this.menuItem(l.menuItemId)); // 404 MENU_ITEM_NOT_FOUND
     if (s.status !== 'OPEN') fail('SESSION_NOT_OPEN', 'Phiên không ở trạng thái OPEN, không nhận Order mới');
-
-    const resolved = payload.items.map((l) => {
-      const mi = this.menuItem(l.menuItemId);
-      if (!mi.isAvailable) fail('MENU_ITEM_UNAVAILABLE', `Món "${mi.name}" đang tạm hết`);
-      return { ...l, unitPrice: mi.price };
-    });
+    const unavailable = menu.find((mi) => !mi.isAvailable);
+    if (unavailable) fail('MENU_ITEM_UNAVAILABLE', `Món "${unavailable.name}" đang tạm hết`);
+    const resolved = payload.items.map((l, i) => ({ ...l, unitPrice: menu[i].price }));
 
     // Kiểm tra chống tràn INT32 bảo thủ (CONTRACT.md — A.8): tổng giá trị gốc toàn phiên + Order mới ≤ MAX_INT32
     const existingGross = this.itemsOfSession(s.id).reduce((sum, i) => sum + lineTotal(i), 0);
