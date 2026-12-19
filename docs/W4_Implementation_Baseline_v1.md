@@ -694,7 +694,7 @@ Qua rà soát mã nguồn thực tế (`backend/src/modules/service/routes.ts`, 
 | `EX-07a` | `API-08` khi phiên không `OPEN` / còn món chờ / không có `SERVED` | `409` | `SESSION_NOT_OPEN` / `ITEMS_NOT_SERVED` / `SESSION_EMPTY` | Theo đúng thứ tự guard; phiên giữ nguyên |
 | `EX-07b` | `API-10` với key mới khi đã có `Payment` / chưa `BILL_REQUESTED` / còn món chờ / không có `SERVED` | `409` | `PAYMENT_ALREADY_EXISTS` / `SESSION_NOT_BILL_REQUESTED` / `ITEMS_NOT_SERVED` / `SESSION_EMPTY` | Theo đúng thứ tự guard `CONTRACT.md §12`; không tạo `Payment` mới |
 | `EX-09e` / `EX-10c` | Timeout / mất response khi gửi `API-10` hoặc dữ liệu UI cũ | — | *(Client network error)* | Frontend **giữ nguyên cả `Idempotency-Key` và snapshot `{ method }`** để retry hoặc đối soát qua `API-05`; **không** tự sinh key mới cho cùng ý định chưa được đối soát |
-| `EX-10b` *(DB error)* | Lỗi DB giữa quá trình ghi `payments`, đóng `dining_sessions` hoặc lưu `idempotency_keys` | `500` | `INTERNAL_ERROR` | Rollback toàn bộ; phiên giữ nguyên `BILL_REQUESTED`, không lưu replay |
+| `EX-10b` *(DB error)* | Lỗi DB giữa quá trình ghi `payments`, đóng `dining_sessions` hoặc lưu `idempotency_keys` | `500` | `INTERNAL_ERROR` *(runtime)* | Rollback toàn bộ; phiên giữ nguyên `BILL_REQUESTED`, không lưu replay. *(Lưu ý: `INTERNAL_ERROR` là mã lỗi runtime hiện trả từ `errorHandler` tại `backend/src/shared/http.ts`, chưa nằm trong `ErrorCode` dùng chung — bàn giao TV3/TV4 xử lý theo Change Control, không sửa `CONTRACT.md` trong PR này)* |
 
 ### 6D.4. Business Rules, Công thức tính tiền, State Machine, Idempotency & Transaction
 
@@ -724,10 +724,16 @@ Qua rà soát mã nguồn thực tế (`backend/src/modules/service/routes.ts`, 
     2. **Hai request `API-10` đồng thời cùng key, cùng payload:** Request trước tạo `Payment` + `CLOSED` + `idempotency_keys` (`201`); request sau đọc thấy bản ghi replay → trả `201` y hệt (chỉ 1 `Payment` trong DB).
     3. **Hai request `API-10` đồng thời cùng key, khác payload (`CASH` vs `TRANSFER`):** Request hợp lệ giữ lock và ghi trước trả `201`; request còn lại trả `409 IDEMPOTENCY_KEY_CONFLICT`.
     4. **Hai request `API-10` đồng thời khác key:** Request trước trả `201` (`Payment` + `CLOSED`); request sau đọc thấy đã có `Payment` → `409 PAYMENT_ALREADY_EXISTS` (không trả `SESSION_NOT_BILL_REQUESTED` nhờ precedence bước 7).
-    5. **`API-04`/`API-07` cạnh tranh với `API-08`:** *(đã chi tiết tại `6B.4` và `6C.4`)* — `API-08` thắng trước → `API-04`/`API-07` nhận `409 SESSION_NOT_OPEN`; `API-04` (hoặc còn món chờ) thắng trước → `API-08` nhận `409 ITEMS_NOT_SERVED`.
+    5. **`API-04`/`API-07` cạnh tranh với `API-08`:** Tham chiếu đúng `6B.4` và `6C.4` — `API-08` thắng trước → `API-04`/`API-07` nhận `409 SESSION_NOT_OPEN`. Ngược lại, nếu `API-04` thắng trước → `API-08` nhận `409 ITEMS_NOT_SERVED`; riêng `API-07`: nếu `API-07` hoàn tất món chờ cuối cùng (`READY → SERVED`) và làm phiên đạt `pendingCount = 0, servedCount > 0` thì **`API-08` chạy sau có thể thành công `200 → BILL_REQUESTED`**; còn nếu vẫn còn món chờ thì `API-08` trả `409 ITEMS_NOT_SERVED`.
     6. **`API-08` cạnh tranh với `API-10` (phiên `OPEN`, `pending=0`, `served>0`):** Nếu `API-08` chạy trước → `200 BILL_REQUESTED`, sau đó `API-10` chạy sau **thành công `201`**; nếu `API-10` chạy trước khi phiên còn `OPEN` → `API-10` trả `409 SESSION_NOT_BILL_REQUESTED` và `API-08` chạy sau vẫn **thành công `200`**.
-    7. **`API-11` (`UC-06a` — tham chiếu M5):** Cạnh tranh với `API-08` (trên phiên `OPEN`, `pending=0`, `served>0`): `API-11` trả `409 SESSION_NOT_EMPTY`; trên phiên `OPEN`, `pending=0`, `served=0`: `API-08` trả `409 SESSION_EMPTY` và `API-11` thành công `200 CLOSED`.
-    8. **Rollback:** Lỗi DB tại bất kỳ bước nào (insert `payments`, update `dining_sessions`, insert `idempotency_keys`) đều rollback toàn bộ, giữ nguyên phiên `BILL_REQUESTED`.
+    7. **`API-08` cạnh tranh với `API-11` (`UC-06a` — tham chiếu M5, theo đúng thứ tự lock):**
+       - *Khởi tạo `OPEN, pending=0, served>0`:* Nếu `API-08` giữ lock trước → `API-08` thành công `200 → BILL_REQUESTED`, `API-11` chạy sau trả **`409 SESSION_NOT_OPEN`**. Ngược lại, nếu `API-11` giữ lock trước → `API-11` trả **`409 SESSION_NOT_EMPTY`**, `API-08` chạy sau **thành công `200 → BILL_REQUESTED`**.
+       - *Khởi tạo `OPEN, pending=0, served=0`:* Nếu `API-08` giữ lock trước → `API-08` trả **`409 SESSION_EMPTY`**, `API-11` chạy sau **thành công `200 → CLOSED` (không tạo `Payment`)**. Ngược lại, nếu `API-11` giữ lock trước → `API-11` đóng phiên `200 → CLOSED`, `API-08` chạy sau trả **`409 SESSION_NOT_OPEN`**.
+    8. **`API-10` cạnh tranh với `API-11` (`UC-06a` — tham chiếu M5, theo Error Precedence `CONTRACT.md §12`):**
+       - *Khởi tạo `OPEN, pending=0, served>0`:* Nếu `API-10` chạy trước → **`409 SESSION_NOT_BILL_REQUESTED`**; `API-11` chạy sau → **`409 SESSION_NOT_EMPTY`**. (Hai request độc lập nhau, phiên vẫn `OPEN`.)
+       - *Khởi tạo `OPEN, pending=0, served=0`:* Nếu `API-10` chạy trước → **`409 SESSION_NOT_BILL_REQUESTED`**; `API-11` chạy sau → **`200 → CLOSED` (không tạo `Payment`)**. Nếu `API-11` chạy trước → **`200 → CLOSED`**; `API-10` chạy sau (key mới, chưa có `Payment`) → **`409 SESSION_NOT_BILL_REQUESTED`**.
+       - *Khởi tạo `BILL_REQUESTED, pending=0, served>0` (chưa có `Payment`):* Nếu `API-10` chạy trước → **`201` (`Payment PAID` + `CLOSED`)**; `API-11` chạy sau → **`409 SESSION_NOT_OPEN`**. Nếu `API-11` chạy trước → **`409 SESSION_NOT_OPEN`**; `API-10` chạy sau vẫn **thành công `201`**.
+    9. **Rollback:** Lỗi DB tại bất kỳ bước nào (insert `payments`, update `dining_sessions`, insert `idempotency_keys`) đều rollback toàn bộ, giữ nguyên phiên `BILL_REQUESTED`.
 
 ### 6D.5. Giao diện Service & Repository đề xuất cho UC-06 / UC-07 (Huy & Việt chốt trước M4)
 
@@ -756,30 +762,33 @@ Giữ nguyên public interface `BillingService` trong `backend/src/modules/billi
 | `AC-05.04` | M4 | `API-08` khi còn dòng `NEW`/`PREPARING`/`READY` (`TC-14`, `TC-BILL-04b`) | `409 ITEMS_NOT_SERVED`; phiên giữ nguyên `OPEN`; nút gửi bill trên UI bị disabled theo `canRequestBill` |
 | `AC-05.05` | M4 | `API-08` khi `OPEN`, `pending=0`, `served=0` (chưa gọi món hoặc toàn `CANCELLED`/`REJECTED`) | `409 SESSION_EMPTY`; phiên giữ nguyên `OPEN` |
 | `AC-05.06` | M4 | `API-08` khi phiên không `OPEN` / `sessionId` không tồn tại / sai miền INT32 | `409 SESSION_NOT_OPEN` / `404 SESSION_NOT_FOUND` / `400 VALIDATION_ERROR` |
-| `AC-05.07` | M4 | Đọc `API-05` & `API-09` trên phiên đã `CLOSED` | `200`, trả đầy đủ lịch sử đơn, hóa đơn và thông tin `Payment` (nếu có) |
+| `AC-05.07` | M4 | Đọc `API-05` & `API-09` trên phiên đã `CLOSED` | `200`: **`API-05`** (`SessionDetailDto`) trả đầy đủ lịch sử đơn và thông tin `payment` (nếu có); **`API-09`** (`BillDto`) trả chi tiết phiếu tính tiền (`lines`, `subtotal`, `grandTotal`, `blockingItemCount`, **không** bổ sung `payment` vào `BillDto`) |
 | `AC-06.01` | M4 | `MANAGER` gọi `API-10` (`CASH` hoặc `TRANSFER`) khi `BILL_REQUESTED`, `pending=0`, `served>0` (`DEMO-11`, `DEMO-12`) | `201`, tạo đúng 1 `Payment PAID`, `totalAmount` Backend tự tính, phiên `→ CLOSED` (`closed_at != null`), lưu `idempotency_keys`, bàn `→ AVAILABLE` trên `M-01`/`D-01` |
 | `AC-06.02` | M4 | `WAITER` gọi `API-10`, hoặc thiếu/sai `X-Role` | `403 FORBIDDEN_ROLE` / `403 ROLE_REQUIRED` (kiểm trước idempotency) |
 | `AC-06.03` | M4 | Thiếu/blank `Idempotency-Key`, key > 128 ký tự, hoặc `method` sai enum | `400 IDEMPOTENCY_KEY_REQUIRED` / `400 VALIDATION_ERROR`, không ghi DB |
-| `AC-06.04` | M4 | `API-10` phiên có món `SERVED` **giá `0` VND** (`DEMO-14`, `TC-BILL-09`) | `servedCount > 0` nên vẫn đi `API-08 → API-10`: `201`, tạo `Payment` `totalAmount = 0`, phiên `→ CLOSED` |
-| `AC-06.05` | M4 | `API-10` với key mới khi đã có `Payment` (`TC-BILL-07`) | `409 PAYMENT_ALREADY_EXISTS`, không tạo `Payment` thứ 2 |
+| `AC-06.04` | M4 | `API-10` phiên có món `SERVED` **giá `0` VND** (`DEMO-14`, `TC-BILL-09` theo `TV5-04`) | `servedCount > 0` nên vẫn đi `API-08 → API-10`: `201`, tạo `Payment` `totalAmount = 0`, phiên `→ CLOSED` |
+| `AC-06.05` | M4 | `API-10` với key mới khi đã có `Payment` (`TC-BILL-07` theo `TV5-04`) | `409 PAYMENT_ALREADY_EXISTS`, không tạo `Payment` thứ 2 |
 | `AC-06.06` | M4 | `API-10` khi phiên còn `OPEN` (kể cả khi còn món chờ) | `409 SESSION_NOT_BILL_REQUESTED` (đúng Error Precedence `CONTRACT.md §12`) |
-| `AC-06.07` | M4 | `API-10` replay cùng key + cùng payload sau khi đã `CLOSED` (`TC-BILL-06`) | `201`, trả đúng `{ payment, session }` cũ đã lưu trong `idempotency_keys`, không tạo `Payment` thứ 2 |
+| `AC-06.07` | M4 | `API-10` replay cùng key + cùng payload sau khi đã `CLOSED` (`TC-BILL-06` theo `TV5-04`) | `201`, trả đúng `{ payment, session }` cũ đã lưu trong `idempotency_keys`, không tạo `Payment` thứ 2 |
 | `AC-06.08` | M4 | `API-10` cùng key nhưng khác payload (`CASH` vs `TRANSFER`) | `409 IDEMPOTENCY_KEY_CONFLICT`, giữ nguyên `Payment` cũ |
 | `AC-06.09` | M4 | Timeout / mất response khi gửi `API-10` trên `D-03` | Frontend giữ nguyên **cả `Idempotency-Key` và snapshot `{ method }`** để retry hoặc đối soát qua `API-05`; không sinh key mới |
 | `AC-06.10` | M4 | Concurrency: 2 `API-08` đồng thời | Đúng 1 request `200 BILL_REQUESTED`, 1 request `409 SESSION_NOT_OPEN` |
 | `AC-06.11` | M4 | Concurrency: 2 `API-10` đồng thời cùng key + cùng payload | Cả 2 trả `201` cùng `Payment`/`DiningSession` thực tế; DB có đúng 1 `Payment` |
 | `AC-06.12` | M4 | Concurrency: 2 `API-10` đồng thời cùng key + khác payload | Request hợp lệ ghi trước trả `201`; request còn lại `409 IDEMPOTENCY_KEY_CONFLICT` |
-| `AC-06.13` | M4 | Concurrency: 2 `API-10` đồng thời khác key (`DEMO-14`, `TC-BILL-10`) | Request trước trả `201`; request sau `409 PAYMENT_ALREADY_EXISTS`; DB có đúng 1 `Payment` |
+| `AC-06.13` | M4 | Concurrency: 2 `API-10` đồng thời khác key (`DEMO-14`, `TC-BILL-10` theo `TV5-04`) | Request trước trả `201`; request sau `409 PAYMENT_ALREADY_EXISTS`; DB có đúng 1 `Payment` |
 | `AC-06.14` | M4 | Concurrency: `API-08` vs `API-10` khi phiên đang `OPEN`, `pending=0`, `served>0` | Nếu `API-08` trước → `API-10` sau `201`; nếu `API-10` trước → `409 SESSION_NOT_BILL_REQUESTED` và `API-08` sau `200` |
 | `AC-06.15` | M4 | Rollback khi lỗi DB ở bất kỳ bước nào của `API-10` (`payments` / `dining_sessions` / `idempotency_keys`) | Rollback toàn bộ; không có `Payment` mồ côi, phiên giữ nguyên `BILL_REQUESTED`, không lưu replay |
-| `AC-06.16` | **Liên milestone (M5)** | Cạnh tranh `API-08`/`API-10` với `API-11` (`UC-06a`) theo đúng dữ liệu khởi tạo | Khi `OPEN, pending=0, served>0`: `API-11` trả `409 SESSION_NOT_EMPTY`; khi `OPEN, pending=0, served=0`: `API-08` trả `409 SESSION_EMPTY`, `API-11` trả `200 CLOSED` không tạo `Payment` *(không chặn M4)* |
+| `AC-06.16` | **Liên milestone (M5)** | Cạnh tranh `API-08`/`API-10` với `API-11` (`UC-06a` — không bắt buộc triển khai `API-11` tại M4) | **(a) `API-08` vs `API-11` — `OPEN, pending=0, served>0`:** `API-08` trước → `200`, `API-11` sau `409 SESSION_NOT_OPEN`; `API-11` trước → `409 SESSION_NOT_EMPTY`, `API-08` sau `200`. **(b) `API-08` vs `API-11` — `OPEN, pending=0, served=0`:** `API-08` trước → `409 SESSION_EMPTY`, `API-11` sau `200 CLOSED`; `API-11` trước → `200 CLOSED`, `API-08` sau `409 SESSION_NOT_OPEN`. **(c) `API-10` vs `API-11`:** khớp chi tiết mục `6D.4` (bước 8) theo đúng Error Precedence `CONTRACT.md §12` *(không chặn M4)* |
+| `AC-06.17` | M4 *(fixture phòng vệ)* | `API-10` khi phiên ở trạng thái bất thường `BILL_REQUESTED` nhưng còn `pendingCount > 0` *(fixture kiểm thử phòng vệ có chủ đích)* | `409 ITEMS_NOT_SERVED`; không tạo `Payment`, không đóng phiên |
+| `AC-06.18` | M4 *(fixture phòng vệ)* | `API-10` khi phiên ở trạng thái bất thường `BILL_REQUESTED`, `pendingCount = 0`, `servedCount = 0` *(fixture kiểm thử phòng vệ có chủ đích)* | `409 SESSION_EMPTY`; không tạo `Payment`, không đóng phiên |
+| `AC-06.19` | M4 | `API-10` với `sessionId` hợp lệ (số nguyên `1..2_147_483_647`), `X-Role: MANAGER`, `Idempotency-Key` & `method` hợp lệ nhưng không tồn tại trong DB | `404 SESSION_NOT_FOUND`; không ghi DB, không lưu replay |
 
 ### 6D.7. Traceability — UC-06 & UC-07
 
 | UC | FR | BR / DEC | API | Screen | Entity | EX | AC | DEMO | TC (theo Master Baseline & `TV5-04`) |
 |---|---|---|---|---|---|---|---|---|---|
-| `UC-06` | `FR-09`, `FR-10` (`FR-13`) | `BR-02`, `BR-04`, `BR-08`, `BR-09`, `BR-11`, `BR-12`; `DEC-02`, `DEC-06`, `DEC-07` | `API-05`, `API-08`, `API-09` | `M-02`, `D-03` *(phản ánh `M-01`/`D-01`)* | `DiningSession`, `Table`, `Order`, `OrderItem` | `EX-03`, `EX-07a`, `EX-10a..c` | `AC-05` (`AC-05.01..07`) | `DEMO-10`, `DEMO-14` | `TC-10`, `TC-14` *(chặn bill khi còn món chưa hoàn tất)*, `TC-BILL-01..03`, `TC-BILL-04b` |
-| `UC-07` | `FR-12` (`FR-13`) | `BR-09`, `BR-10`, `BR-11`, `BR-12`; `DEC-02`, `DEC-05`, `DEC-06`, `DEC-07` | `API-09`, `API-10` | `D-03` *(phản ánh `M-01`/`D-01`)* | `DiningSession`, `Payment`, `Order`, `OrderItem`, `idempotency_keys` | `EX-03`, `EX-07b`, `EX-09a..e`, `EX-10a..c` | `AC-06` (`AC-06.01..16`) | `DEMO-11`, `DEMO-12` *(chống thanh toán trùng)*, `DEMO-14` | `TC-11`, `TC-12` *(chống thanh toán trùng)*, `TC-13`, `TC-BILL-04..07`, `TC-BILL-08` *(Master Baseline)*, `TC-BILL-09..10` |
+| `UC-06` | `FR-09`, `FR-10` (`FR-13`) | `BR-02`, `BR-04`, `BR-08`, `BR-09`, `BR-11`, `BR-12`; `DEC-02`, `DEC-06`, `DEC-07` | `API-05`, `API-08`, `API-09` | `M-02`, `D-03` *(phản ánh `M-01`/`D-01`)* | `DiningSession`, `Table`, `Order`, `OrderItem` | `EX-03`, `EX-07a`, `EX-10a..c` | `AC-05` (`AC-05.01..07`) | `DEMO-10`, `DEMO-14` | `TC-10`, `TC-14` *(chặn bill khi còn món chưa hoàn tất)* · **`TV5-04`:** `TC-BILL-01..03`, `TC-BILL-04b` · **`Master Baseline §B.2`:** `TC-BILL-02..04` |
+| `UC-07` | `FR-12` (`FR-13`) | `BR-09`, `BR-10`, `BR-11`, `BR-12`; `DEC-02`, `DEC-05`, `DEC-06`, `DEC-07` | `API-09`, `API-10` | `D-03` *(phản ánh `M-01`/`D-01`)* | `DiningSession`, `Payment`, `Order`, `OrderItem`, `idempotency_keys` | `EX-03`, `EX-07b`, `EX-09a..e`, `EX-10a..c` | `AC-06` (`AC-06.01..19`) | `DEMO-11`, `DEMO-12` *(chống thanh toán trùng)*, `DEMO-14` | `TC-11`, `TC-12` *(chống thanh toán trùng)*, `TC-13` · **`TV5-04`:** `TC-BILL-04..07`, `TC-BILL-09..10` · **`Master Baseline §B.2`:** `TC-BILL-07/08/10` *(riêng `TC-BILL-01` của Master Baseline thuộc `UC-06a`)* |
 
 > **Cảnh báo lệch đánh số `TC-BILL` (cần TV5 đối chiếu, không tự đổi mã trong tài liệu này):**
 > - Trong `W2_W3_TEAM_Master_Baseline_v1.md §B.2`: **`TC-BILL-01`** = đóng không Payment (`UC-06a`, **không** gộp vào luồng chính `UC-07`), chống thanh toán trùng = `DEMO-12` / `TC-12` / `TC-BILL-08`.
@@ -795,13 +804,13 @@ Qua rà soát mã nguồn thực tế (`backend/src/modules/billing/routes.ts`, 
 - **Bàn giao TV3 – Huy (Backend `modules/billing/service.ts`):**
   1. Triển khai `BillingService` (`requestBill`, `getBill`, `pay`, `closeEmpty`) thay thế `notImplementedServices` (hiện vẫn trả `501`).
   2. Tái sử dụng công thức tính tiền từ `shared/contract.ts`, tự tính lại `Payment.totalAmount` trong `withSessionLock`, lưu response thực tế vào `idempotency_keys` trong cùng transaction, giữ đúng Error Precedence `CONTRACT.md §12`.
-  3. Cập nhật `SD-03` khớp mã nguồn thật; viết Backend unit + HTTP integration test cho `AC-05.01..07` và `AC-06.01..15`.
+  3. Cập nhật `SD-03` khớp mã nguồn thật; viết Backend unit + HTTP integration test cho `AC-05.01..07` và `AC-06.01..15`, `AC-06.17..19`; cùng Việt xử lý đề xuất bổ sung `INTERNAL_ERROR` vào `ErrorCode` dùng chung theo Change Control (không sửa `CONTRACT.md` trong PR này).
 - **Bàn giao TV4 – Việt (Database `modules/billing/repository.ts`):**
   1. Triển khai `billing/repository.ts` dùng chung `AppTransaction` từ `withSessionLock`, tận dụng `payments_session_id_unique` và `UNIQUE(route, session_id, idempotency_key)` trên PostgreSQL 16 thật.
-  2. Kiểm thử concurrency & rollback trên PostgreSQL 16 thật (`AC-06.10..15`).
+  2. Kiểm thử concurrency & rollback trên PostgreSQL 16 thật (`AC-06.10..15`), chuẩn bị fixture kiểm thử phòng vệ có chủ đích cho `AC-06.17..18` (`BILL_REQUESTED` bất thường); cùng Huy xử lý `INTERNAL_ERROR` theo Change Control.
 - **Bàn giao TV5 – Đức Anh (QA):**
-  1. Thống nhất lại bảng ánh xạ mã `TC-BILL` giữa `Master Baseline §B.2` và `TV5-04`, sửa ghi chú sai quyền `API-08` tại dòng 13 `TV5-04` và đồng bộ fixture `TC-BILL-06` với seed QA06.
-  2. Cập nhật RTM theo `6D.7` và thực thi bộ test + minh chứng thật cho `M4` (tách riêng `AC-06.16` sang `M5`).
+  1. Đồng bộ bảng ánh xạ mã `TC-BILL` giữa `Master Baseline §B.2` và `TV5-04` (không tự đổi mã test chính thức nếu chưa chốt), sửa ghi chú sai phân quyền `API-08` tại dòng 13 `TV5-04`, đồng bộ fixture `TC-BILL-06` với seed QA06 và sửa typo `PAYMENT_ALWAYS_EXISTS` → `PAYMENT_ALREADY_EXISTS` trong tài liệu demo (nếu còn xuất hiện ở bản đang rà soát).
+  2. Cập nhật RTM theo `6D.7` và thực thi bộ test + minh chứng thật cho `M4` (tách riêng `AC-06.16` sang `M5`; không bắt buộc triển khai `API-11` tại `M4`).
 
 ---
 
