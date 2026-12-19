@@ -427,6 +427,191 @@ Qua rà soát mã nguồn hiện tại trên `main` (`39011d8`), các hạng m�
 
 ---
 
+## 6C. Đặc tả Chi tiết & Acceptance Criteria — UC-04 và UC-05 (W4C-TV1-04 / M3 — Sẵn sàng review)
+
+> **Trạng thái đặc tả:** Đã hoàn thiện phần `UC-04` (Xử lý chế biến & báo hết món) và `UC-05` (Theo dõi & xác nhận phục vụ) sẵn sàng review trước `M3`. **Không** thay đổi bất kỳ Business Rule, ID, DTO, Enum, Error Code hay API nào của `CONTRACT.md v2.1`, và **không** mở rộng nhánh hủy món `NEW → CANCELLED` (`UC-03`).
+
+### 6C.1. Tổng quan, Actor và Phân quyền
+
+| Thuộc tính | `UC-04` — Xử lý chế biến & báo hết món | `UC-05` — Theo dõi & xác nhận phục vụ |
+|---|---|---|
+| **Tên chuẩn (`CONTRACT v2.1`)** | Mô phỏng Bếp/Quầy bia cập nhật trạng thái & báo hết món | Theo dõi & Xác nhận phục vụ (đã mang món) |
+| **Module** | `service` | `service` (phối hợp hiển thị trên `tables`) |
+| **Mức độ ưu tiên** | **Must Have — Trọng tâm (M3)** | **Must Have — Hỗ trợ bắt buộc (M3)** |
+| **Tác nhân & role kỹ thuật** | `ACT-02` (`MANAGER`, mô phỏng Bếp/Quầy bia `ACT-03`) | Cả `WAITER` & `MANAGER` theo dõi; **chỉ `WAITER`** xác nhận `READY → SERVED` |
+| **API sử dụng** | `API-06` (`GET /api/v1/order-items`), `API-07` (`PATCH /api/v1/order-items/{itemId}/status`) | `API-05` (`GET /api/v1/dining-sessions/{sessionId}`), `API-07` (`PATCH /api/v1/order-items/{itemId}/status`) |
+| **Màn hình chính / liên quan** | `D-02` (`/admin/kitchen`) / `M-02`, `D-03` | `M-02` (`/m/sessions/:id`) / `D-02`, `D-03` |
+| **Thực thể chính** | `DiningSession`, `Order`, `OrderItem`, `MenuItem` *(chỉ đọc `isAvailable`/tên)* | `DiningSession`, `Order`, `OrderItem` |
+| **FR / BR / DEC liên quan** | `FR-05`, `FR-06`, `FR-14` (`FR-13`) / `BR-06`, `BR-08`, `BR-12` / `DEC-03`, `DEC-04`, `DEC-06` | `FR-07`, `FR-08` (`FR-13`) / `BR-06`, `BR-07`, `BR-09`, `BR-12` / `DEC-03`, `DEC-04`, `DEC-06` |
+| **AC / DEMO / TC chuẩn** | `AC-03` · `DEMO-07`, `DEMO-09` · `TC-07`, `TC-09`, `TC-C01..03`, `TC-C06`, `TC-D04`, `TC-D05` | `AC-04` · `DEMO-08` (theo dõi `REJECTED`: `DEMO-09`) · `TC-08`, `TC-09`, `TC-C04..06`, `TC-D04`, `TC-D05` |
+
+- **Phân quyền API:**
+  - `API-06` (`GET /api/v1/order-items?status=NEW,PREPARING,READY`): **chỉ `MANAGER`**.
+  - `API-07` (`PATCH /api/v1/order-items/{itemId}/status`): cả `WAITER` và `MANAGER` đều gọi được endpoint, nhưng quyền thực thi phụ thuộc **cặp chuyển trạng thái (`from → to`)** theo mục `6C.4`.
+- **Phạm vi loại trừ trong M3:** Transition `NEW → CANCELLED` (`WAITER`) thuộc `UC-03` (ưu tiên sau ở `M5`) vẫn giữ nguyên trong Contract/State Machine, **không** mở rộng đặc tả trong mục `6C` này.
+
+### 6C.2. Tiền điều kiện & Hậu điều kiện (tách thao tác đọc vs ghi)
+
+- **Tiền điều kiện:**
+  1. *(Chung)* Header `X-Role` hợp lệ (`MANAGER` cho `API-06`; `WAITER` hoặc `MANAGER` cho `API-07`).
+  2. *(`API-06` — đọc)* Không phụ thuộc trạng thái phiên; tham số query `?status=` (nếu truyền) phải gồm ít nhất 1 giá trị thuộc `ORDER_ITEM_STATUSES`.
+  3. *(`API-07` — ghi)* Dòng `OrderItem` (`itemId`) tồn tại; **phiên bàn chứa dòng món phải đang ở trạng thái `OPEN`**; cặp chuyển trạng thái hợp lệ; đúng role cho phép của cặp chuyển; nếu `status = 'REJECTED'` thì bắt buộc có `rejectReason` hợp lệ (`1..200` ký tự sau trim).
+- **Hậu điều kiện thành công:**
+  - **(`API-06` — đọc):** Trả `200 { data: KitchenItemDto[] }` theo đúng danh sách trạng thái lọc (mặc định `NEW,PREPARING,READY`), sắp xếp `orderedAt ASC, id ASC`. **Không** làm thay đổi dữ liệu DB.
+  - **(`API-07` — ghi):**
+    1. Cập nhật đúng `order_items.status` sang trạng thái đích, cập nhật `order_items.updated_at = now()` (`+07:00` khi serialize), và lưu `order_items.reject_reason` (sau trim) nếu chuyển sang `REJECTED`.
+    2. **Không** thay đổi `quantity`, `unit_price_snapshot`, `menu_item_id`, `order_id` hay `note`.
+    3. **Không** tự động thay đổi `menu_items.is_available` khi chuyển sang `REJECTED` (`CONTRACT.md §7`).
+    4. Khi chuyển sang `SERVED`, `summary.servedTotal` và `BillDto.grandTotal` tăng đúng `quantity × unitPrice` của dòng đó; `pendingItemCount` (số dòng chờ) giảm 1.
+    5. Khi chuyển sang `REJECTED`, dòng món rời khỏi danh sách chờ mặc định của `API-06`, vẫn giữ nguyên lịch sử trong `Order`, `pendingItemCount` giảm 1 và **không** đóng góp vào `servedTotal`/`grandTotal`.
+    6. Trả `200 { data: OrderItemDto }`.
+- **Hậu điều kiện thất bại:**
+  1. Rollback toàn bộ transaction: trạng thái, `updatedAt` và `rejectReason` của `OrderItem` giữ nguyên như trước request; không để lại dữ liệu cập nhật dở dang.
+  2. Trả đúng HTTP status & error code theo `CONTRACT.md §12`.
+
+### 6C.3. Main Flow, Alternative Flow & Exception Flow
+
+#### Main Flow — `UC-04` (Xử lý chế biến trên `D-02`)
+1. `MANAGER` mở màn hình `D-02` (`/admin/kitchen`).
+2. Frontend gọi `API-06` (`GET /api/v1/order-items`, mặc định `?status=NEW,PREPARING,READY`) và duy trì polling 3000ms khi tab hiển thị.
+3. `D-02` hiển thị các dòng món cần xử lý theo thứ tự `orderedAt ASC, id ASC`, gồm `tableCode`, `roundNumber`, `category`, `menuItemName`, `quantity`, trạng thái và ghi chú.
+4. `MANAGER` bấm *"Nhận làm"* trên dòng `NEW` → Frontend gọi `API-07` với `{ status: "PREPARING" }`.
+5. Backend kiểm tra theo Error Precedence `CONTRACT.md §12`, thực hiện trong transaction khóa `dining_sessions`, cập nhật `NEW → PREPARING` và `updated_at`, trả `200 { data: OrderItemDto }`.
+6. Khi hoàn tất chế biến/pha bia, `MANAGER` bấm *"Xong"* trên dòng `PREPARING` → Frontend gọi `API-07` với `{ status: "READY" }`.
+7. Backend kiểm tra & cập nhật `PREPARING → READY` và `updated_at`, trả `200`. Frontend refresh ngay `API-06`.
+
+#### Main Flow — `UC-05` (Theo dõi & xác nhận phục vụ trên `M-02`)
+1. `WAITER` (hoặc `MANAGER`) mở màn hình `M-02` (hoặc `D-03`) để theo dõi trạng thái từng món qua `API-05` (polling 3000ms khi tab hiển thị).
+2. Khi một dòng món chuyển sang `READY`, `WAITER` mang **toàn bộ số lượng** (`quantity`) ra bàn.
+3. `WAITER` bấm *"Đã mang"* → Frontend gọi `API-07` với `{ status: "SERVED" }`.
+4. Backend kiểm tra Error Precedence & khóa phiên `dining_sessions`, cập nhật `READY → SERVED` và `updated_at`, trả `200 { data: OrderItemDto }`.
+5. Frontend refresh ngay `API-05`; `servedTotal` tăng tương ứng, `pendingItemCount` giảm 1; dòng món biến mất khỏi danh sách chờ mặc định của `D-02` sau lần refresh/polling kế tiếp.
+
+#### Alternative Flow (Luồng thay thế)
+- **Từ chối món (`REJECTED` — `DEMO-09`):** Từ trạng thái `NEW` hoặc `PREPARING`, `MANAGER` chọn *"Hết món"*, nhập lý do (`1..200` ký tự sau trim) → `API-07` chuyển sang `REJECTED`, lưu `rejectReason`, giữ nguyên lịch sử và **không** đổi `MenuItem.isAvailable`.
+- **Gọi món thay thế:** Sau khi một dòng bị `REJECTED`, miễn phiên vẫn `OPEN`, `WAITER` có thể gọi món khác ở `M-03` (`UC-02`).
+- **Lọc trạng thái ở `API-06`:** `MANAGER` có thể truyền `?status=READY` hoặc danh sách nhiều trạng thái phân tách bởi dấu phẩy; mặc định là `NEW,PREPARING,READY`.
+- **Hủy thao tác từ chối:** Nếu `MANAGER` đóng hộp thoại nhập lý do trên `D-02`, Frontend không gửi `API-07`.
+
+#### Exception Flow (Giữ nguyên hệ mã `EX` chuẩn)
+
+| Mã EX | Tình huống ngoại lệ | HTTP | Error Code | Hành vi hệ thống bắt buộc |
+|---|---|---|---|---|
+| `EX-10a` | Thiếu/sai `X-Role`, hoặc `WAITER` gọi `API-06` | `403` | `ROLE_REQUIRED` / `FORBIDDEN_ROLE` | Chặn trước khi truy vấn/cập nhật DB |
+| `EX-03` | `itemId` sai miền INT32; `status` không thuộc enum; `?status=` không hợp lệ; chuyển sang `REJECTED` nhưng thiếu/blank hoặc `rejectReason` > 200 ký tự sau trim | `400` | `VALIDATION_ERROR` | Không cập nhật DB; UI giữ nguyên trạng thái cũ và hiển thị lỗi rõ ràng |
+| `EX-10b` | `itemId` không tồn tại | `404` | `ORDER_ITEM_NOT_FOUND` | Không cập nhật DB; UI refresh danh sách |
+| `EX-06` *(guard phiên)* | Phiên chứa dòng món không còn `OPEN` (`BILL_REQUESTED` hoặc `CLOSED`) | `409` | `SESSION_NOT_OPEN` | Kiểm **trước** cặp chuyển trạng thái và quyền transition; UI refresh phiên/bếp |
+| `EX-06` *(transition)* | Chuyển trạng thái sai (kể cả tự chuyển sang chính nó hoặc chuyển từ trạng thái kết thúc `SERVED`/`REJECTED`/`CANCELLED`) | `409` | `INVALID_STATUS_TRANSITION` | Không cập nhật DB; UI refresh để đồng bộ trạng thái mới nhất |
+| `EX-06` *(role transition)* | Cặp chuyển **hợp lệ** nhưng sai role (vd: `WAITER` gọi `PREPARING`/`READY`/`REJECTED`, hoặc `MANAGER` gọi `SERVED`) | `403` | `FORBIDDEN_ROLE` | Kiểm **sau** khi đã xác định cặp chuyển hợp lệ; không cập nhật DB |
+| `EX-04b` | Báo hết món hợp lệ (`NEW`/`PREPARING → REJECTED` có `rejectReason` 1–200 ký tự sau trim) nhưng `rejectReason` bị rỗng/toàn khoảng trắng | `400` | `VALIDATION_ERROR` | Bắt cả ở UI và Zod Backend (`EX-04b` / `EX-03`) |
+| `EX-10b` *(stale/race)* | Hai thiết bị thao tác đồng thời trên cùng một món, hoặc UI dùng dữ liệu cũ do polling | `200` & `409` | `INVALID_STATUS_TRANSITION` / `SESSION_NOT_OPEN` | Request giữ lock trước thắng; request sau đọc lại trạng thái trong lock và bị từ chối `409`, UI tự refresh |
+| `EX-10c` | Lỗi mạng hoặc mất response sau khi gửi `API-07` | — | *(Client network error)* | Frontend **không** tự giả định thành công hay thất bại; refresh `API-06`/`API-05` để đối soát trạng thái thật trong DB trước khi thao tác lại |
+
+### 6C.4. Business Rules, State Machine, Validation & Transaction
+
+#### Bảng State Transition đầy đủ của `OrderItem` (`CONTRACT.md §7`)
+
+| Từ (`from`) | Sang (`to`) | Role được phép | Điều kiện bổ sung | Phạm vi M3 |
+|---|---|---|---|---|
+| `NEW` | `PREPARING` | `MANAGER` | Phiên `OPEN` | **`UC-04` (M3)** |
+| `PREPARING` | `READY` | `MANAGER` | Phiên `OPEN` | **`UC-04` (M3)** |
+| `NEW` | `REJECTED` | `MANAGER` | Phiên `OPEN`, `rejectReason` hợp lệ (`1..200` ký tự sau trim) | **`UC-04` (M3)** |
+| `PREPARING` | `REJECTED` | `MANAGER` | Phiên `OPEN`, `rejectReason` hợp lệ (`1..200` ký tự sau trim) | **`UC-04` (M3)** |
+| `READY` | `SERVED` | `WAITER` | Phiên `OPEN`, xác nhận **toàn bộ `quantity`** | **`UC-05` (M3)** |
+| `NEW` | `CANCELLED` | `WAITER` | Phiên `OPEN`, hủy toàn bộ `quantity` | *`UC-03` (giữ trong Contract, ưu tiên M5)* |
+
+- **Trạng thái kết thúc:** `SERVED`, `REJECTED`, `CANCELLED` **không có lối ra**. Mọi cặp khác (kể cả `from === to`) đều trả `409 INVALID_STATUS_TRANSITION`.
+- **Cấm nghiệp vụ ngoài phạm vi:** Không phục vụ từng phần, không sửa `quantity` sau khi gửi Order, từ chối một `OrderItem` **không** tự đổi `MenuItem.isAvailable`.
+- **Không dùng `Idempotency-Key` cho `API-07`:** Theo `CONTRACT.md §14`, `Idempotency-Key` chỉ áp dụng cho `API-04` và `API-10`. Không tự bổ sung cơ chế này cho `API-07`.
+- **Error Precedence bắt buộc (`CONTRACT.md §12`) cho `API-07`:**
+  1. Header `X-Role` (`403 ROLE_REQUIRED`)
+  2. Validate `param` (`itemId`) & `body` (`status`, `rejectReason` khi `REJECTED`) (`400 VALIDATION_ERROR`)
+  3. Tồn tại tài nguyên `OrderItem` (`404 ORDER_ITEM_NOT_FOUND`)
+  4. Business Guards (sau khi đã giữ lock `dining_sessions`):
+     - Phiên đang `OPEN` (`409 SESSION_NOT_OPEN`)
+     - Cặp chuyển `from → to` hợp lệ (`409 INVALID_STATUS_TRANSITION`)
+     - Quyền `role` của cặp chuyển hợp lệ (`403 FORBIDDEN_ROLE`)
+- **Transaction & Locking (`CONTRACT.md §15`):**
+  - `API-07` phải chạy trong **1 transaction** và **khóa hàng `dining_sessions` (`FOR UPDATE`)** trước khi đọc lại trạng thái hiện tại của `OrderItem` (`SELECT` mới nhất bên trong lock) và thực hiện cập nhật `status`, `updated_at`, `reject_reason`.
+  - **Race condition bắt buộc kiểm chứng:**
+    1. **Hai lần cập nhật đồng thời trên cùng `OrderItem`** (vd 2 tab `D-02` cùng bấm `NEW → PREPARING` hoặc `PREPARING → READY` vs `PREPARING → REJECTED`): khóa `dining_sessions` tuần tự hóa 2 request → request 1 commit `200`, request 2 đọc lại trạng thái mới trong lock và trả `409 INVALID_STATUS_TRANSITION`.
+    2. **`API-07` cạnh tranh với `API-08`/`API-10`/`API-11` *(liên milestone M4/M5)*:** Vì cùng khóa `dining_sessions FOR UPDATE`, nếu `API-08`/`API-10`/`API-11` thắng trước → `API-07` trả `409 SESSION_NOT_OPEN`; nếu `API-07` thắng trước (vẫn còn món `NEW`/`PREPARING`/`READY`) → `API-08`/`API-10`/`API-11` trả `409 ITEMS_NOT_SERVED`.
+- **Quy tắc hiển thị & tính tiền (`CONTRACT.md §13`):**
+  - `OrderItemDto.lineTotal = quantity × unitPrice` cho **mọi** trạng thái (giá trị gốc lịch sử).
+  - `BillLineDto.lineTotal = (status === 'SERVED') ? quantity × unitPrice : 0` (giá trị trên hóa đơn).
+  - `pendingItemCount` (và `blockingItemCount`) đếm **số dòng (`OrderItem`)** đang ở `NEW | PREPARING | READY`, **không** phải tổng `quantity`.
+  - Chỉ các dòng `SERVED` đóng góp vào `summary.servedTotal` / `BillDto.grandTotal`.
+- **Polling (`CONTRACT.md §16`):** `D-02` poll `API-06`, `M-02` poll `API-05` chu kỳ `3000 ms` khi `!document.hidden`, tạm dừng khi ẩn tab và refresh ngay sau mỗi mutation. Đây là cấu hình mục tiêu, **không** phải cam kết SLA cứng (cần đo thực tế khi chạy 2 thiết bị).
+
+### 6C.5. Giao diện Service & Repository đề xuất cho UC-04 / UC-05 (Huy & Việt chốt trước M3)
+
+Giữ nguyên public interface `ServiceModuleService` trong `backend/src/modules/service/routes.ts` (`listKitchenItems`, `updateOrderItemStatus`).
+
+- **Huy (Business Service — `backend/src/modules/service/service.ts`):** điều phối validation, Error Precedence (`SESSION_NOT_OPEN → INVALID_STATUS_TRANSITION → FORBIDDEN_ROLE`), chuẩn hóa `updatedAt` ISO `+07:00`, trả DTO đúng Contract và gọi `withSessionLock`.
+- **Việt (Data Access — `backend/src/modules/service/repository.ts`, đề xuất):**
+  - `findKitchenItems(statuses)`: truy vấn `order_items` join `orders`, `dining_sessions`, `tables`, `menu_items`, lọc theo `statuses`, sắp xếp `orders.created_at ASC, order_items.id ASC`.
+  - `findOrderItemSessionId(itemId)`: tìm `session_id` của `itemId` để xác định khóa phiên (hoặc trả `undefined` → `404 ORDER_ITEM_NOT_FOUND`).
+  - `findOrderItemForUpdate(tx, itemId)`: đọc lại bản ghi `order_items` mới nhất **sau khi** đã giữ lock `dining_sessions`.
+  - `updateOrderItemStatus(tx, itemId, status, rejectReason, updatedAt)`: cập nhật đúng 3 cột `status`, `reject_reason`, `updated_at` (không đụng `quantity`, `unit_price_snapshot` hay `menu_items.is_available`).
+
+> *Lưu ý:* Tên các hàm Repository trên là đề xuất để Huy và Việt thống nhất trước khi implement `M3`; public interface `ServiceModuleService` và API Contract giữ nguyên.
+
+### 6C.6. Acceptance Criteria — UC-04 (`AC-03`) và UC-05 (`AC-04`)
+
+*(Giữ nguyên mã chuẩn **`AC-03`** cho `UC-04` và **`AC-04`** cho `UC-05`. Tách rõ phạm vi **M3** vs **Liên milestone M4/M5** để không chặn hoàn thành `M3` bởi API thanh toán.)*
+
+| Mã tiêu chí | Phạm vi | Kịch bản kiểm chứng | Kết quả mong đợi |
+|---|---|---|---|
+| `AC-03.01` | M3 | `MANAGER` gọi `API-06` không truyền `?status=` | `200`, trả các dòng `NEW`, `PREPARING`, `READY` sắp xếp `orderedAt ASC, id ASC` |
+| `AC-03.02` | M3 | `MANAGER` gọi `API-06?status=READY` (hoặc nhiều trạng thái hợp lệ) | `200`, lọc đúng trạng thái yêu cầu; `?status=` rỗng/sai enum trả `400 VALIDATION_ERROR` |
+| `AC-03.03` | M3 | `WAITER` gọi `API-06`, hoặc thiếu/sai `X-Role` | `403 FORBIDDEN_ROLE` / `403 ROLE_REQUIRED` |
+| `AC-03.04` | M3 | `MANAGER` chuyển `NEW → PREPARING` và `PREPARING → READY` (`DEMO-07`) | `200`, cập nhật `status` & `updatedAt` (`+07:00`), giữ nguyên `quantity` & `unitPrice` |
+| `AC-03.05` | M3 | `MANAGER` chuyển `NEW → REJECTED` hoặc `PREPARING → REJECTED` kèm `rejectReason` hợp lệ (`DEMO-09`) | `200`, lưu `rejectReason` (sau trim), dòng món rời danh sách chờ mặc định `API-06`, giữ nguyên lịch sử, **`MenuItem.isAvailable` không tự đổi**, không cộng vào `servedTotal` |
+| `AC-03.06` | M3 | `REJECTED` thiếu `rejectReason`, toàn khoảng trắng hoặc > 200 ký tự sau trim (`EX-04b`) | `400 VALIDATION_ERROR`, không cập nhật DB |
+| `AC-03.07` | M3 | `itemId` sai miền INT32 / không tồn tại | `400 VALIDATION_ERROR` / `404 ORDER_ITEM_NOT_FOUND` |
+| `AC-03.08` | M3 *(seed/DB)* | Gọi `API-07` khi phiên đang `BILL_REQUESTED` hoặc `CLOSED` | `409 SESSION_NOT_OPEN` (kiểm trước transition & role transition) |
+| `AC-03.09` | M3 | Chuyển trạng thái sai (vd `NEW → READY`, `NEW → SERVED`, `PREPARING → PREPARING`, hoặc từ `SERVED`/`REJECTED`/`CANCELLED`) | `409 INVALID_STATUS_TRANSITION`, không cập nhật DB |
+| `AC-03.10` | M3 | `WAITER` gọi `NEW → PREPARING`, `PREPARING → READY` hoặc `NEW/PREPARING → REJECTED` | `403 FORBIDDEN_ROLE` (sau khi đã xác định cặp chuyển hợp lệ) |
+| `AC-03.11` | M3 | Hai thiết bị cập nhật đồng thời cùng `OrderItem` (vd cùng `NEW → PREPARING`, hoặc `PREPARING → READY` vs `REJECTED`) | Đúng 1 request `200`, request còn lại `409 INVALID_STATUS_TRANSITION` (đọc lại trạng thái sau khi giữ lock) |
+| `AC-03.12` | M3 | Lỗi DB trong lúc thực thi `API-07` | Rollback toàn bộ; `status`, `updatedAt`, `rejectReason` không thay đổi dở dang |
+| `AC-04.01` | M3 | `WAITER` xác nhận `READY → SERVED` (`DEMO-08`) | `200`, xác nhận toàn bộ `quantity`, cập nhật `status = 'SERVED'` & `updatedAt` (`+07:00`), `pendingItemCount` giảm 1 dòng |
+| `AC-04.02` | M3 | `MANAGER` gọi `READY → SERVED` | `403 FORBIDDEN_ROLE` (cặp chuyển hợp lệ nhưng sai role) |
+| `AC-04.03` | M3 | `WAITER` gọi `NEW → SERVED` hoặc `PREPARING → SERVED` | `409 INVALID_STATUS_TRANSITION` |
+| `AC-04.04` | M3 | Kiểm tra tính tiền sau khi `SERVED` và `REJECTED` (`API-05`) | `OrderItemDto.lineTotal` giữ `quantity × unitPrice` cho mọi trạng thái; **chỉ `SERVED`** cộng vào `summary.servedTotal`; `pendingItemCount` đếm số **dòng**, không phải tổng `quantity` |
+| `AC-04.05` | M3 | Đồng bộ 2 thiết bị `D-02` ↔ `M-02` trên API + PostgreSQL thật | `MANAGER` đổi `NEW → PREPARING → READY` / `REJECTED` → `M-02` cập nhật trạng thái & `rejectReason`; `WAITER` bấm `READY → SERVED` → `D-02` gỡ dòng khỏi danh sách chờ sau polling/refresh (ghi độ trễ thực tế, không SLA cứng) |
+| `AC-04.06` | M3 | Lỗi mạng / mất response sau khi bấm `API-07` trên `D-02` hoặc `M-02` | UI không giả định thành công/thất bại, gọi refresh `API-06`/`API-05` để đồng bộ trạng thái thật từ DB |
+| `AC-04.07` | **Liên milestone (M4/M5)** | `API-07` cạnh tranh đồng thời với `API-08`, `API-10` hoặc `API-11` | Tuần tự hóa qua `dining_sessions FOR UPDATE`: nếu `API-08`/`10`/`11` thắng → `API-07` nhận `409 SESSION_NOT_OPEN`; nếu `API-07` thắng (còn pending) → `API-08`/`10`/`11` nhận `409 ITEMS_NOT_SERVED` *(không chặn M3)* |
+| `AC-04.08` | **Liên milestone (M4)** | Đối chiếu `BillLineDto.lineTotal` trên `API-09` (`D-03`/`M-02`) | Dòng `SERVED` có `billable = true`, `lineTotal = quantity × unitPrice`; dòng `REJECTED`/`NEW`/`PREPARING`/`READY` có `billable = false`, `lineTotal = 0` *(không chặn M3)* |
+
+### 6C.7. Traceability — UC-04 & UC-05
+
+| UC | FR | BR / DEC | API | Screen | Entity | Exception | AC | DEMO | TC |
+|---|---|---|---|---|---|---|---|---|---|
+| `UC-04` | `FR-05`, `FR-06`, `FR-14` (`FR-13`) | `BR-06`, `BR-08`, `BR-12`; `DEC-03`, `DEC-04`, `DEC-06` | `API-06`, `API-07` | `D-02` *(phản ánh sang `M-02`, `D-03`)* | `DiningSession`, `Order`, `OrderItem`, `MenuItem` *(đọc)* | `EX-03`, `EX-04b`, `EX-06`, `EX-10a..c` | `AC-03` (`AC-03.01..12`) | `DEMO-07`, `DEMO-09` | `TC-07`, `TC-09`, `TC-C01..03`, `TC-C06`, `TC-D04`, `TC-D05` |
+| `UC-05` | `FR-07`, `FR-08` (`FR-13`) | `BR-06`, `BR-07`, `BR-09`, `BR-12`; `DEC-03`, `DEC-04`, `DEC-06` | `API-05`, `API-07` | `M-02` *(phối hợp `D-02`, `D-03`)* | `DiningSession`, `Order`, `OrderItem` | `EX-03`, `EX-06`, `EX-10a..c` | `AC-04` (`AC-04.01..08`) | `DEMO-08` *(kèm `DEMO-09`)* | `TC-08`, `TC-09`, `TC-C04..06`, `TC-D04`, `TC-D05` |
+
+### 6C.8. Khoảng thiếu triển khai hiện tại & Yêu cầu bàn giao (dựa trên code `main`)
+
+Qua rà soát mã nguồn thực tế (`backend/src/modules/service/routes.ts`, `frontend/src/modules/service/AdminKitchen.tsx`, `frontend/src/modules/tables/MobileSession.tsx`, `frontend/src/modules/billing/AdminSession.tsx`), các hạng mục sau **chưa hoàn thiện** và được bàn giao cho `M3`:
+
+- **Bàn giao TV2 – Thanh (Frontend):**
+  1. **`AdminKitchen.tsx` (`D-02`):** Thay `prompt()` bằng modal/inline form có trim validation `1..200` ký tự (hiện chuỗi `"   "` lọt qua `if (!rejectReason) return;`); thêm khóa nút in-flight chống bấm đúp khi gọi `API-07`; hiển thị `item.note` trên thẻ món; bổ sung bộ lọc nhóm món (`BEER`/`FOOD`/`DRINK`) nếu thiết kế cần.
+  2. **`MobileSession.tsx` (`M-02`):** Thêm khóa nút in-flight cho nút *"Đã mang"* (`READY → SERVED`) để tránh double-click gây lỗi `409` trên lần bấm thứ 2; hiển thị `item.note` và `order.note`.
+  3. **`AdminSession.tsx` (`D-03`):** Hiển thị `l.rejectReason` cho các dòng `REJECTED` (hiện đang thiếu).
+- **Bàn giao TV3 – Huy (Backend `modules/service/service.ts`):**
+  1. Triển khai `ServiceModuleService` (`listKitchenItems`, `updateOrderItemStatus`) thay thế `notImplementedServices` (hiện vẫn trả `501`).
+  2. Đảm bảo `API-07` khóa `dining_sessions` trước khi đọc lại `OrderItem`, giữ đúng Error Precedence `CONTRACT.md §12`, cập nhật `updatedAt` (`+07:00`) và **không** đổi `menu_items.is_available` khi `REJECTED`.
+  3. Kiểm tra cách error handler xử lý `ZodError` từ `KitchenQuerySchema.parse(...)` tại `routes.ts` (đảm bảo trả `400 VALIDATION_ERROR`).
+  4. Viết Backend unit + HTTP integration test cho `AC-03.01..12` và `AC-04.01..06`; cập nhật `SD-02` khớp mã nguồn thật.
+- **Bàn giao TV4 – Việt (Database `modules/service/repository.ts`):**
+  1. Triển khai Data Access `service/repository.ts` dùng chung `AppTransaction` từ `withSessionLock`, đảm bảo sắp xếp `orderedAt ASC, id ASC` và đọc lại `OrderItem` trong lock.
+  2. Kiểm thử concurrency trên PostgreSQL 16 thật: 2 lần cập nhật đồng thời cùng `OrderItem` (`AC-03.11`) và rollback khi lỗi ghi (`AC-03.12`).
+- **Bàn giao TV5 – Đức Anh (QA):**
+  1. Cập nhật RTM cho `UC-04`/`UC-05` theo bảng `6C.7`, bổ sung test cases cho khoảng trống hiện có (`rejectReason` blank/trắng/quá 200 ký tự, `itemId` không tồn tại, `SESSION_NOT_OPEN`, sai role của transition hợp lệ, trạng thái kết thúc, concurrency 2 thiết bị, đo độ trễ polling thực tế trên Wi-Fi).
+  2. Tách rõ tiêu chí `M3` khỏi ca liên milestone (`AC-04.07`, `AC-04.08`).
+
+---
+
 ## 7. Definition of Done (DoD) & Acceptance Gate
 
 ### 7.1. Definition of Done cho một Use Case trọng tâm
