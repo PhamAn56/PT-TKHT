@@ -46,3 +46,16 @@ describe('isUniqueViolation (CONTRACT §15, API-02 / API-10)', () => {
     expect(findPgError({ code: 'ECONNREFUSED' })).toBeNull();
   });
 });
+
+describe('C10 — errorCategory / isOutcomeUnknown', async () => {
+  const { errorCategory, isOutcomeUnknown } = await import('./contract.js');
+  it('phân 3 nhóm và xác định khi nào kết quả chưa rõ', () => {
+    expect(errorCategory('SESSION_NOT_OPEN')).toBe('BUSINESS');
+    expect(errorCategory('SERVICE_UNAVAILABLE')).toBe('INFRASTRUCTURE');
+    expect(errorCategory('REQUEST_TIMEOUT')).toBe('CLIENT');
+    expect(isOutcomeUnknown('NETWORK_ERROR')).toBe(true);
+    expect(isOutcomeUnknown('INTERNAL_ERROR')).toBe(true);
+    expect(isOutcomeUnknown('NOT_IMPLEMENTED')).toBe(false);
+    expect(isOutcomeUnknown('PAYMENT_ALREADY_EXISTS')).toBe(false);
+  });
+});

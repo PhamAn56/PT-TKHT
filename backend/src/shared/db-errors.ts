@@ -37,3 +37,26 @@ export function isUniqueViolation(err: unknown, constraintName: string): boolean
   const pg = findPgError(err);
   return pg?.code === PG_UNIQUE_VIOLATION && pg.constraint === constraintName;
 }
+
+/** Mã lỗi kết nối của Node (socket) — DB không tới được */
+const CONNECTION_ERRNOS = new Set(['ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'ETIMEDOUT', 'EHOSTUNREACH']);
+
+/**
+ * true khi PostgreSQL không sẵn sàng (C10 → 503 SERVICE_UNAVAILABLE thay vì 500):
+ * lỗi socket, SQLSTATE lớp 08 (connection exception), 57P01..57P03 (admin shutdown / cannot connect now),
+ * hoặc thiếu cấu hình DATABASE_URL.
+ */
+export function isDatabaseUnavailable(err: unknown): boolean {
+  let current: unknown = err;
+  for (let depth = 0; depth < 5 && current && typeof current === 'object'; depth++) {
+    const e = current as { code?: unknown; message?: unknown; cause?: unknown; errors?: unknown };
+    if (typeof e.code === 'string') {
+      if (CONNECTION_ERRNOS.has(e.code) || e.code.startsWith('08') || /^57P0[1-3]$/.test(e.code)) return true;
+    }
+    if (typeof e.message === 'string' && e.message.includes('DATABASE_URL is not configured')) return true;
+    // AggregateError của net.connect (IPv4 + IPv6) giữ lỗi con trong `errors`
+    if (Array.isArray(e.errors) && e.errors.some((x) => isDatabaseUnavailable(x))) return true;
+    current = e.cause;
+  }
+  return false;
+}
