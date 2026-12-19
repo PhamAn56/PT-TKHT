@@ -125,7 +125,7 @@ Nhóm triển khai theo mô hình **Vertical Slice** — hoàn thành và nghi�
 
 ## 6. Đặc tả Chi tiết & Acceptance Criteria — UC-01 (W4C-TV1-04 / M1)
 
-> Phần này cụ thể hóa và hoàn thiện đặc tả `UC-01` từ `CONTRACT.md v2.1` để toàn nhóm triển khai và nghiệm thu **M1** ngay. Các đặc tả chi tiết cho `UC-02`, `UC-04`, `UC-07` sẽ được hoàn thiện lần lượt trước `M2`, `M3`, `M4`.
+> Phần này cụ thể hóa và hoàn thiện đặc tả `UC-01` (M1) và `UC-02` (M2) từ `CONTRACT.md v2.1` để toàn nhóm triển khai và nghiệm thu cuốn chiếu. Đặc tả chi tiết cho `UC-04` và `UC-07` sẽ được hoàn thiện lần lượt trước `M3` và `M4` (task `W4C-TV1-04` chưa đánh dấu Done cho tới khi đủ 4 UC).
 
 ### 6.1. Thông tin tổng quan
 
@@ -230,6 +230,182 @@ Giữ nguyên public interface `TablesService` trong `backend/src/modules/tables
 | `AC-15` | 2 request đồng thời mở cùng 1 bàn trống | Đúng **1** `201` và **1** `409 SESSION_ALREADY_ACTIVE`; DB chỉ có đúng 1 phiên chưa `CLOSED` |
 | `AC-16` | Mobile mở bàn thành công trên API thật | Desktop (`D-01`) cập nhật `OCCUPIED` từ cùng Backend + PostgreSQL thật |
 | `AC-17` | `API-05` truy vấn phiên vừa tạo | `200`, `orders: []`, `servedTotal: 0`, `pendingItemCount: 0`, `canRequestBill: false`, `canCloseEmpty: true`, `payment: null` |
+
+---
+
+## 6B. Đặc tả Chi tiết & Acceptance Criteria — UC-02 (W4C-TV1-04 / M2 — Sẵn sàng review)
+
+> **Trạng thái đặc tả:** Đã hoàn thiện phần `UC-02` sẵn sàng review trước `M2`. **Không** thay đổi bất kỳ Business Rule, ID, DTO, Enum, Error Code hay API nào của `CONTRACT.md v2.1`.
+
+### 6B.1. Thông tin tổng quan, Actor & Phân quyền
+
+| Thuộc tính | Nội dung |
+|---|---|
+| **Mã Use Case** | `UC-02` |
+| **Tên chuẩn** | Gọi món lần đầu & Gọi thêm |
+| **Module** | `ordering` (hiển thị kết quả sang `tables` & `service`) |
+| **Mức độ ưu tiên** | Must Have — Trọng tâm (M2) |
+| **Tác nhân chính / liên quan** | `ACT-01` (Nhân viên chạy bàn — `WAITER`) / `ACT-02` (Quản lý — `MANAGER`, mô phỏng Bếp/Quầy bia `ACT-03` nhận món mới) |
+| **Phân quyền API** | `API-03` (`GET /api/v1/menu-items`): `WAITER`, `MANAGER` · `API-04` (`POST /api/v1/dining-sessions/{sessionId}/orders`): **chỉ `WAITER`** |
+| **Màn hình chính / liên quan** | `M-03` (`/m/sessions/:id/order`) / `M-02` (`/m/sessions/:id`), `D-02` (`/admin/kitchen`), `D-03` (`/admin/sessions/:id`) |
+| **FR / BR / DEC liên quan** | `FR-03`, `FR-04`, `FR-05`, `FR-14` (và phân quyền `FR-13`) / `BR-02`, `BR-04`, `BR-05`, `BR-12` / `DEC-02`, `DEC-06` |
+| **API chính** | `API-03` (`GET /api/v1/menu-items`), `API-04` (`POST /api/v1/dining-sessions/{sessionId}/orders`) |
+| **Thực thể chính** | `DiningSession`, `MenuItem`, `Order`, `OrderItem` (+ bảng hạ tầng `idempotency_keys`) |
+| **Demo & AC chuẩn** | `AC-02`, `DEMO-03` (gọi món lần đầu), `DEMO-04` (gọi thêm nhiều lượt) |
+
+- **Mô tả nghiệp vụ:** Cho phép nhân viên chạy bàn xem danh sách thực đơn (phân nhóm `BEER`, `FOOD`, `DRINK`, hiển thị rõ cả món tạm hết `isAvailable = false`), lập giỏ món có số lượng và ghi chú, gửi lượt gọi món lần đầu hoặc gọi bổ sung nhiều lượt cho một phiên bàn đang `OPEN`. Mỗi lần gửi hợp lệ tạo ra **1 `Order` mới** với `roundNumber` tăng tuần tự, chụp bất biến đơn giá tại thời điểm gọi (`unit_price_snapshot`), chống ghi trùng bằng `Idempotency-Key` và đồng bộ món mới sang bảng Bếp/Quầy bia (`D-02`).
+- **Sự kiện kích hoạt:** Nhân viên chạy bàn từ chi tiết phiên `M-02` (trạng thái `OPEN`) chọn thao tác *"Gọi món"* / *"Gọi thêm"* để mở `M-03` (`/m/sessions/:id/order`).
+
+### 6B.2. Tiền điều kiện & Hậu điều kiện
+
+- **Tiền điều kiện (Precondition):**
+  1. Danh mục thực đơn (`menu_items`) tồn tại trong PostgreSQL.
+  2. Người dùng đã chọn role demo hợp lệ (`X-Role: WAITER` cho thao tác tạo đơn `API-04`; `WAITER` hoặc `MANAGER` cho tra cứu `API-03`).
+  3. Phiên bàn (`sessionId`) tồn tại và đang ở trạng thái `OPEN`.
+  4. Request `API-04` có header `Idempotency-Key` hợp lệ (không rỗng/blank, sau trim `<= 128` ký tự).
+- **Hậu điều kiện thành công (Success Postcondition):**
+  1. Tạo đúng **1** bản ghi `Order` mới gắn với `sessionId`, `roundNumber = MAX(round_number của phiên) + 1` (bắt đầu từ `1`), `createdAt` (`+07:00`), `note` (sau trim hoặc `null`).
+  2. Tạo đầy đủ các `OrderItem` tương ứng theo đúng thứ tự mảng `items[]` trong payload, mỗi dòng có `status = 'NEW'`, `unit_price_snapshot` lấy từ `menu_items.price` tại thời điểm ghi, `updated_at = now()`, giữ riêng từng dòng kể cả khi trùng `menuItemId`.
+  3. Lưu bản ghi replay vào `idempotency_keys` trong cùng transaction với `(route, sessionId, idempotencyKey, requestHash, 201, responseBody)`.
+  4. Không thay đổi, không gộp hay ghi đè các `Order` lượt trước (`BR-02`, `BR-04`).
+  5. Desktop `D-02` (`/admin/kitchen`) nhìn thấy các món `NEW` mới sau lần refresh/polling tiếp theo; `M-02`/`D-03` hiển thị thêm lượt mới.
+- **Hậu điều kiện thất bại (Failure Postcondition):**
+  1. Rollback toàn bộ transaction: **không** tạo `Order` rỗng, **không** tạo `OrderItem` dở dang, **không** lưu bản ghi lỗi (`4xx`/`5xx`) vào `idempotency_keys`.
+  2. Trả đúng HTTP status & error code theo `CONTRACT.md §12`.
+  3. Frontend giữ nguyên giỏ món để nhân viên xử lý (hoặc thử lại đúng key + payload khi timeout/lỗi mạng).
+
+### 6B.3. Main Flow, Alternative Flow & Exception Flow
+
+#### Main Flow (Luồng chính)
+1. `WAITER` mở màn hình `M-03` (`/m/sessions/:id/order`) từ phiên `OPEN` trên `M-02`.
+2. Frontend gọi `API-03` (`GET /api/v1/menu-items`) và xác minh trạng thái phiên (`API-05` khi vào trực tiếp).
+3. Frontend hiển thị thực đơn theo 3 nhóm `BEER`, `FOOD`, `DRINK`; đánh dấu rõ món tạm hết (`isAvailable = false`) và khóa không cho chọn.
+4. `WAITER` chọn từ `1..30` dòng món khả dụng, nhập `quantity` (`1..99`), tùy chọn ghi chú từng món (`item.note <= 200`) và ghi chú chung của lượt (`order.note <= 200`), rồi xác nhận gửi bếp/quầy.
+5. Frontend sinh (hoặc tái sử dụng khi retry) `Idempotency-Key` (UUID), chụp snapshot payload, khóa nút gửi chống double-click và gửi `API-04` (`POST /api/v1/dining-sessions/{sessionId}/orders`).
+6. Backend thực thi kiểm tra theo đúng **Error Precedence (`CONTRACT.md §12`)**: `X-Role` → quyền `WAITER` → `Idempotency-Key` → validate Zod (`sessionId`, `items`, `quantity`, `note`).
+7. Backend mở transaction và khóa bi quan hàng `dining_sessions` (`withSessionLock` — `SELECT ... FOR UPDATE`).
+8. **Bên trong lock**, Backend lần lượt: kiểm replay/conflict `idempotency_keys` → kiểm phiên tồn tại & `status === 'OPEN'` → kiểm toàn bộ `menuItemId` tồn tại & `isAvailable === true` → lấy `unit_price_snapshot` từ DB → kiểm chống tràn INT32 tổng giá trị gốc lịch sử + Order mới `<= 2_147_483_647` VND → cấp `roundNumber` mới → ghi nguyên tử `orders`, `order_items` (`NEW`) và `idempotency_keys` → commit.
+9. Backend trả `201 Created` với `{ data: OrderDto }`.
+10. Frontend sinh `Idempotency-Key` mới cho ý định kế tiếp, xóa giỏ hiện tại và điều hướng về `M-02` (refresh ngay `API-05`). `MANAGER` trên `D-02` nhận món mới sau chu kỳ polling/refresh.
+
+#### Alternative Flow (Luồng thay thế)
+- **Gọi thêm nhiều lượt (`DEMO-04`):** Sau khi đã có lượt 1 (kể cả khi các món lượt 1 đang `NEW`/`PREPARING`/`READY`/`SERVED`/`CANCELLED`/`REJECTED`), miễn phiên vẫn `OPEN`, `WAITER` tiếp tục vào `M-03` gửi lượt mới → tạo `Order` mới (`roundNumber = 2, 3, ...`) với `Idempotency-Key` mới, không gộp vào đơn cũ.
+- **Nhiều dòng cùng `menuItemId` trong cùng payload:** Nếu payload gửi 2 dòng cùng `menuItemId` (ví dụ ghi chú khác nhau), Backend **giữ nguyên 2 bản ghi `OrderItem` riêng biệt** theo đúng thứ tự mảng `items[]`; Frontend chỉ gộp trước gửi nếu cùng `menuItemId` **và** cùng ghi chú và tổng `quantity <= 99`.
+- **Tra cứu thực đơn bởi `MANAGER`:** `MANAGER` có quyền gọi `API-03` (`200`), nhưng không có quyền gọi `API-04` (`403 FORBIDDEN_ROLE`).
+- **Thực đơn rỗng hoặc không chọn món:** Nếu thực đơn rỗng chỉ hiển thị trạng thái rỗng; nút gửi bị khóa khi giỏ chưa có dòng món nào.
+
+#### Exception Flow (Giữ nguyên hệ mã `EX` chuẩn từ Master Baseline W2–W3)
+
+| Mã EX | Tình huống ngoại lệ | HTTP | Error Code | Hành vi hệ thống bắt buộc |
+|---|---|---|---|---|
+| `EX-10a` | Thiếu/sai `X-Role` hoặc `MANAGER` gọi `API-04` | `403` | `ROLE_REQUIRED` / `FORBIDDEN_ROLE` | Chặn trước khi tra cứu idempotency; không ghi DB |
+| `EX-09a` | Thiếu hoặc blank `Idempotency-Key` trên `API-04` | `400` | `IDEMPOTENCY_KEY_REQUIRED` | Chặn trước khi validate body; không ghi DB |
+| `EX-03` | `Idempotency-Key` > 128 ký tự sau trim; `sessionId` sai miền INT32; `items` rỗng hoặc > 30 dòng; `quantity` ngoài `1..99`; `note` > 200 ký tự sau trim; tổng giá trị gốc lịch sử + Order mới > `2_147_483_647` VND (INT32 overflow) | `400` | `VALIDATION_ERROR` | Rollback / không ghi `Order` dở dang; không lưu replay |
+| `EX-09b` | Gửi lại cùng `(route, sessionId, idempotencyKey)` và **cùng payload chuẩn hóa** đã thành công (kể cả khi phiên đã `BILL_REQUESTED` hoặc `CLOSED`) | `201` | *(Replay)* | Trả đúng `201` và body `OrderDto` cũ, không tạo `Order` mới |
+| `EX-09c` | Gửi lại cùng `(route, sessionId, idempotencyKey)` nhưng **khác payload chuẩn hóa** | `409` | `IDEMPOTENCY_KEY_CONFLICT` | Chặn ghi, không tạo `Order` mới |
+| `EX-10b` | `sessionId` không tồn tại | `404` | `SESSION_NOT_FOUND` | Không ghi DB; UI báo lỗi phiên không tồn tại |
+| `EX-02` | Phiên không ở trạng thái `OPEN` (`BILL_REQUESTED` hoặc `CLOSED`) khi gọi `API-04` với key mới | `409` | `SESSION_NOT_OPEN` | Kiểm tra `OPEN` **trước** `isAvailable`; không ghi DB; UI khóa gọi món & refresh phiên |
+| `EX-10b` | Có bất kỳ `menuItemId` nào trong `items[]` không tồn tại trong DB | `404` | `MENU_ITEM_NOT_FOUND` | Rollback toàn bộ Order; không ghi phần còn lại |
+| `EX-04a` | Có bất kỳ món nào trong `items[]` có `isAvailable = false` (kể cả vừa bị đổi sang hết trước lúc gửi) | `409` | `MENU_ITEM_UNAVAILABLE` | Rollback toàn bộ Order; không ghi phần còn lại; UI refresh menu |
+| `EX-09e` / `EX-10c` | Timeout hoặc lỗi mạng sau khi bấm gửi `API-04` | — | *(Client network error)* | Frontend **giữ nguyên cả `Idempotency-Key` và snapshot payload** để retry an toàn; không tự đổi payload với key cũ; chỉ tạo key mới khi bắt đầu ý định mới hoặc đã xác nhận lỗi trước chưa được ghi |
+
+### 6B.4. Quy tắc Validation, Snapshot đơn giá, Idempotency, Transaction & Race Condition
+
+- **Validation (`CONTRACT.md §11`):**
+  - `sessionId`, `menuItemId`: số nguyên dương `1 .. 2_147_483_647`.
+  - `items`: mảng `1 .. 30` dòng; mỗi dòng `quantity` số nguyên `1 .. 99`.
+  - `order.note`, `item.note`: tùy chọn, tối đa `200` ký tự sau `trim` (không tự cắt cụt).
+  - `Idempotency-Key`: bắt buộc, không rỗng/blank (`400 IDEMPOTENCY_KEY_REQUIRED`), tối đa `128` ký tự sau `trim` (`400 VALIDATION_ERROR`).
+  - **Chống tràn INT32 (bảo thủ):** Kiểm tra bằng số học an toàn (BigInt/number trước khi ghi `INTEGER`) sao cho `SUM(tất cả dòng lịch sử phiên kể cả CANCELLED/REJECTED) + SUM(Order mới) <= 2_147_483_647` VND. Vượt ngưỡng → `400 VALIDATION_ERROR` trước khi insert.
+- **Snapshot đơn giá (`BR-05`, `DEC-02`):**
+  - Đơn giá luôn đọc từ bảng `menu_items` ở Backend tại thời điểm tạo Order; tuyệt đối bỏ qua/không nhận giá hoặc tổng tiền từ client.
+  - Sau khi tạo `OrderItem`, nếu `menu_items.price` thay đổi về sau, `order_items.unit_price_snapshot` của các dòng đã tạo **không bao giờ thay đổi**.
+- **Idempotency (`CONTRACT.md §14`):**
+  - Phạm vi khóa: `UNIQUE(route, session_id, idempotency_key)` trên `idempotency_keys`.
+  - `request_hash`: `SHA-256` của JSON chuẩn hóa từ payload **sau** khi validate Zod (sort key object ổn định, giữ nguyên thứ tự mảng `items`, không băm giá lấy từ DB — dùng helper `backend/src/shared/idempotency.ts`).
+  - **Quyền trước replay:** Kiểm tra `X-Role` và quyền `WAITER` trước khi tra cứu `idempotency_keys`.
+  - **Không lưu lỗi:** Không ghi response `4xx`/`5xx` vào `idempotency_keys`.
+- **Transaction bắt buộc (`CONTRACT.md §15`):**
+  - Toàn bộ luồng ghi `API-04` chạy trong **1 transaction duy nhất** dùng `withSessionLock(sessionId, ...)` (`SELECT ... FROM dining_sessions WHERE id = $1 FOR UPDATE`).
+  - **Thứ tự bắt buộc sau khi đã giữ lock phiên:**
+    1. Kiểm tra replay / conflict trong `idempotency_keys` (trả `201` replay hoặc `409 IDEMPOTENCY_KEY_CONFLICT`).
+    2. Kiểm tra phiên tồn tại (`404 SESSION_NOT_FOUND`) và đang `OPEN` (`409 SESSION_NOT_OPEN`).
+    3. Truy vấn tất cả `menu_items` liên quan: kiểm tồn tại (`404 MENU_ITEM_NOT_FOUND`), kiểm `isAvailable === true` (`409 MENU_ITEM_UNAVAILABLE`), lấy giá snapshot.
+    4. Tính tổng lịch sử hiện có của phiên + tổng Order mới: kiểm INT32 overflow (`400 VALIDATION_ERROR`).
+    5. Cấp `roundNumber = MAX(round_number) + 1` (trong lock, bảo vệ thêm bởi `UNIQUE(session_id, round_number)`).
+    6. Insert `orders`, insert toàn bộ `order_items` (`status = 'NEW'`), insert `idempotency_keys` trong cùng `tx` → commit. Lỗi bất kỳ bước nào → rollback toàn bộ.
+- **3 kịch bản Race Condition bắt buộc kiểm chứng:**
+  1. **Hai lượt gọi đồng thời (khác `Idempotency-Key`):** Khóa `dining_sessions FOR UPDATE` tuần tự hóa 2 transaction → cả 2 đều `201`, được cấp `roundNumber` kế tiếp nhau (vd `round 1` và `round 2`), không lỗi trùng `UNIQUE(session_id, round_number)`.
+  2. **Hai request đồng thời cùng `Idempotency-Key`:** Khóa phiên tuần tự hóa → request 1 commit và ghi `idempotency_keys`; request 2 sau khi nhận lock đọc thấy bản ghi vừa lưu → trả `201` replay (nếu cùng payload) hoặc `409 IDEMPOTENCY_KEY_CONFLICT` (nếu khác payload), không bao giờ tạo 2 Order hay trả `500`.
+  3. **`API-04` cạnh tranh với `API-08` (yêu cầu bill) hoặc `API-11` (đóng phiên không thanh toán):** Vì cả 3 endpoint đều khóa cùng hàng `dining_sessions FOR UPDATE`:
+     - Nếu `API-08` hoặc `API-11` giữ lock trước và commit (`BILL_REQUESTED`/`CLOSED`) → `API-04` nhận `409 SESSION_NOT_OPEN`.
+     - Nếu `API-04` giữ lock trước và commit (tạo thêm món `NEW`, `pendingCount > 0`) → `API-08` / `API-11` nhận `409 ITEMS_NOT_SERVED`.
+
+### 6B.5. Giao diện Service & Repository đề xuất cho UC-02 (Huy & Việt chốt trước M2)
+
+Giữ nguyên public interface `OrderingService` trong `backend/src/modules/ordering/routes.ts` (`listMenuItems`, `createOrder`).
+
+Đề xuất các hàm Data Access trong `backend/src/modules/ordering/repository.ts` (Việt cung cấp, hỗ trợ nhận `tx: AppTransaction` từ `withSessionLock`, Huy gọi từ `service.ts`):
+- `findAllMenuItems()`: trả toàn bộ `menu_items` (bao gồm `isAvailable = false`).
+- `findIdempotencyRecord(tx, route, sessionId, key)`: tra cứu bản ghi replay trong lock.
+- `findMenuItemsByIds(tx, ids)`: lấy danh sách món theo ID để kiểm tồn tại, `isAvailable` và `price`.
+- `getSessionOrderAggregates(tx, sessionId)`: lấy `maxRoundNumber` và tổng giá trị gốc lịch sử hiện tại của phiên (phục vụ cấp `roundNumber` và kiểm INT32 overflow).
+- `insertOrderWithItemsAndIdempotency(tx, orderData, itemsData, idempotencyData)`: ghi nguyên tử `orders`, `order_items` và `idempotency_keys` trong cùng `tx`.
+
+### 6B.6. Acceptance Criteria — UC-02 (`AC-02` — Bàn giao cho QA / M2)
+
+*(Bảo toàn mã chuẩn `AC-02` và đối chiếu với `DEMO-03`, `DEMO-04`, `TC-03`, `TC-04`, `TC-B01..B10`, `TC-BILL-02..04, 09`.)*
+
+| Mã tiêu chí | Kịch bản kiểm chứng | Kết quả mong đợi |
+|---|---|---|
+| `AC-02.01` | `WAITER` và `MANAGER` gọi `API-03` | `200`, trả đầy đủ `MenuItemDto[]` gồm cả món `isAvailable = false` |
+| `AC-02.02` | `MANAGER` gọi `API-04`, hoặc thiếu/sai `X-Role` | `403 FORBIDDEN_ROLE` / `403 ROLE_REQUIRED` (kiểm trước idempotency) |
+| `AC-02.03` | `WAITER` gọi món lần đầu hợp lệ (`DEMO-03`) | `201`, tạo `Order` `roundNumber = 1`, toàn bộ `OrderItem` trạng thái `NEW`, `openedAt`/`createdAt` `+07:00` |
+| `AC-02.04` | `WAITER` gọi thêm nhiều lượt với `Idempotency-Key` mới (`DEMO-04`) | Tạo `Order` mới độc lập (`roundNumber = 2, 3, ...`), giữ nguyên lịch sử các lượt cũ |
+| `AC-02.05` | Payload chứa nhiều dòng cùng `menuItemId` (vd khác ghi chú) | Backend giữ riêng từng dòng `OrderItem` đúng thứ tự `items[]`, không tự gộp mất ghi chú |
+| `AC-02.06` | Thay đổi `menu_items.price` sau khi đã tạo Order | `OrderItemDto.unitPrice` (`unit_price_snapshot`) và `lineTotal` của lượt cũ không thay đổi |
+| `AC-02.07` | Validation lỗi (`items` 0 hoặc 31 dòng, `quantity` 0 hoặc 100, `note` > 200 ký tự sau trim, `sessionId`/`menuItemId` sai miền INT32, `Idempotency-Key` > 128 ký tự) | `400 VALIDATION_ERROR`, rollback/không ghi DB, không lưu replay |
+| `AC-02.08` | Thiếu hoặc blank `Idempotency-Key` trên `API-04` | `400 IDEMPOTENCY_KEY_REQUIRED` |
+| `AC-02.09` | Phiên không tồn tại / `menuItemId` không tồn tại | `404 SESSION_NOT_FOUND` / `404 MENU_ITEM_NOT_FOUND` (rollback toàn bộ nếu 1 dòng trong nhiều dòng không tồn tại) |
+| `AC-02.10` | Phiên đang `BILL_REQUESTED` hoặc `CLOSED` với key mới (`EX-02`) | `409 SESSION_NOT_OPEN` (kiểm trước `isAvailable`) |
+| `AC-02.11` | Gọi món có `isAvailable = false` (`EX-04a`) | UI khóa chọn; gọi API trực tiếp trả `409 MENU_ITEM_UNAVAILABLE`, rollback toàn bộ Order |
+| `AC-02.12` | Tổng giá trị gốc lịch sử (kể cả `CANCELLED`/`REJECTED`) + Order mới > `2_147_483_647` VND | `400 VALIDATION_ERROR` trước khi ghi DB |
+| `AC-02.13` | Replay cùng `(route, sessionId, idempotencyKey)` + cùng payload chuẩn hóa (kể cả khi phiên đã `CLOSED`) | `201` trả đúng `OrderDto` cũ, DB không tạo `Order` thứ hai |
+| `AC-02.14` | Gửi lại cùng `(route, sessionId, idempotencyKey)` + khác payload chuẩn hóa | `409 IDEMPOTENCY_KEY_CONFLICT`, không tạo `Order` mới |
+| `AC-02.15` | Timeout/lỗi mạng khi gửi `API-04` trên Mobile `M-03` | Frontend giữ nguyên **cả `Idempotency-Key` và snapshot payload** khi retry; không gây trùng đơn và không tự sinh `409 IDEMPOTENCY_KEY_CONFLICT` do đổi giỏ |
+| `AC-02.16` | Hai request `API-04` đồng thời (khác key) trên cùng phiên `OPEN` | Cả 2 trả `201` với 2 `roundNumber` liên tiếp khác nhau, không lỗi duplicate key |
+| `AC-02.17` | `API-04` cạnh tranh đồng thời với `API-08` hoặc `API-11` | Tuần tự hóa qua `FOR UPDATE`: nếu `API-08`/`API-11` thắng → `API-04` trả `409 SESSION_NOT_OPEN`; nếu `API-04` thắng → `API-08`/`API-11` trả `409 ITEMS_NOT_SERVED` |
+| `AC-02.18` | Đồng bộ 2 thiết bị trên API + PostgreSQL thật | Mobile gửi Order trên `M-03` → `M-02` hiện lượt mới, Desktop `D-02` hiện các dòng `NEW` đúng nhóm `BEER`/`FOOD`/`DRINK` sau polling/refresh |
+
+### 6B.7. Traceability — UC-02
+
+| Chiều truy vết | Mã chuẩn được giữ nguyên |
+|---|---|
+| **Use Case** | `UC-02` (Gọi món lần đầu & Gọi thêm) |
+| **Functional Requirements** | `FR-03`, `FR-04`, `FR-05`, `FR-14` (và phân quyền `FR-13`) |
+| **Business Rules & Decisions** | `BR-02`, `BR-04`, `BR-05`, `BR-12` · `DEC-02`, `DEC-06` · `NFR-02`, `NFR-03`, `NFR-04` |
+| **APIs & Screens** | `API-03`, `API-04` · `M-03` (`/m/sessions/:id/order`), `M-02`, `D-02`, `D-03` |
+| **Exception Codes** | `EX-02`, `EX-03`, `EX-04a`, `EX-09a..e`, `EX-10a..c` |
+| **Acceptance / Demo / Test** | `AC-02` (`AC-02.01..18`) · `DEMO-03`, `DEMO-04` · `TC-03`, `TC-04`, `TC-B01..B10`, `TC-BILL-02..04, 09` |
+
+### 6B.8. Khoảng thiếu triển khai hiện tại & Yêu cầu bàn giao (không sửa code trong task BA)
+
+Qua rà soát mã nguồn hiện tại trên `main` (`39011d8`), các hạng mục sau **chưa được triển khai** và được bàn giao trực tiếp cho các thành viên thực hiện trong `M2`:
+
+- **Bàn giao TV2 – Thanh (Frontend `frontend/src/modules/ordering/MobileOrder.tsx` & `shared/api/hooks.ts`):**
+  1. **Giữ snapshot payload khi retry:** Hiện `useIdempotentAction` giữ `keyRef` nhưng vẫn đọc trực tiếp `cart` state hiện tại → cần snapshot payload tại lần gửi đầu, khóa sửa giỏ khi đang chờ retry cùng key (hoặc cho người dùng chọn *"Thử lại đúng đơn vừa gửi"* vs *"Tạo đơn mới với key mới"*).
+  2. **Hỗ trợ ghi chú đầy đủ:** Hiện chưa có input cho `order.note` và `item.note` (tối đa `200` ký tự sau trim).
+  3. **Cấu trúc giỏ hàng không gộp cứng theo `menuItemId`:** Hiện dùng `Record<number, number>` theo `menuItemId` → cần hỗ trợ nhiều dòng cùng `menuItemId` khi ghi chú khác nhau (chỉ gộp khi cùng `menuItemId` **và** cùng ghi chú và `quantity <= 99`).
+  4. **Giới hạn tối đa 30 dòng mỗi Order trên UI:** Hiện chỉ clamp `quantity` `1..99`, chưa chặn/cảnh báo khi số dòng `> 30`.
+  5. **Kiểm soát trạng thái phiên khi vào `M-03` trực tiếp:** Hiện chỉ gọi `api.listMenuItems()`, chưa kiểm tra `api.getSessionDetail(sessionId)` để xác nhận phiên tồn tại và đang `OPEN` trước khi cho gửi đơn.
+- **Bàn giao TV3 – Huy (Backend `modules/ordering/service.ts`):**
+  - Triển khai `OrderingService` (`listMenuItems`, `createOrder`) thay thế `notImplementedServices` (hiện vẫn trả `501`), đảm bảo thứ tự kiểm tra trong `withSessionLock`, snapshot giá từ DB, INT32 overflow guard, `Idempotency-Key` SHA-256 replay/conflict và giữ riêng từng dòng `items[]`.
+  - Viết Backend unit + HTTP integration test cho `AC-02.01..17`.
+- **Bàn giao TV4 – Việt (Database `modules/ordering/repository.ts`):**
+  - Triển khai các hàm Data Access `ordering/repository.ts` hỗ trợ chạy chung `AppTransaction` từ `withSessionLock`, đảm bảo `UNIQUE(session_id, round_number)` và `UNIQUE(route, session_id, idempotency_key)` trên PostgreSQL 16 thật.
+  - Kiểm thử toàn vẹn dữ liệu: 2 lượt gọi đồng thời, replay đồng thời, rollback khi có 1 món lỗi, cạnh tranh `API-04` vs `API-08`/`API-11`.
+- **Bàn giao TV5 – Đức Anh (QA):**
+  - Cập nhật RTM cho `UC-02` theo bảng `6B.7`, đối chiếu `TC-B01..B10` và bổ sung các ca còn thiếu (`AC-02.06` đổi giá sau khi gọi, `AC-02.12` INT32 overflow, `AC-02.14` khác payload, `AC-02.15` timeout giữ key+payload, `AC-02.16/17` concurrency) để nghiệm thu `M2` trên API + PostgreSQL 16 thật.
 
 ---
 
