@@ -277,8 +277,8 @@ export async function seedQaFixtures(db: AppDatabase): Promise<QaScenario[]> {
       name: 'bill-requested-ready-to-pay',
       tableCode: 'QA06',
       sessionId: s.id,
-      description: 'BILL_REQUESTED; pending=0; chưa Payment',
-      expected: `API-10 CASH 201 Payment=${servedTotal(menu, r1)} + CLOSED; API-08/11 409 SESSION_NOT_OPEN`,
+      description: 'BILL_REQUESTED; pending=0; 6 Bia + 1 Gà = 170.000đ, chưa Payment',
+      expected: `API-10 CASH 201 Payment=${servedTotal(menu, r1)} + CLOSED (tạo Payment thật rồi retry cùng key để test replay/conflict)`,
     });
   }
 
@@ -308,8 +308,8 @@ export async function seedQaFixtures(db: AppDatabase): Promise<QaScenario[]> {
       name: 'closed-with-payment',
       tableCode: 'QA08',
       sessionId: s.id,
-      description: 'CLOSED; có 1 Payment PAID',
-      expected: 'API-10 khác key → 409 PAYMENT_ALREADY_EXISTS; mọi API ghi khác 409 SESSION_NOT_OPEN',
+      description: 'CLOSED; có 1 Payment PAID (không seed idempotency_keys)',
+      expected: 'API-10 → 409 PAYMENT_ALREADY_EXISTS; test replay dùng QA06 tạo Payment thật trước',
     });
   }
 
