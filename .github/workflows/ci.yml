@@ -78,29 +78,8 @@ jobs:
       - name: Unit and HTTP tests
         run: npm test
 
-  merge-gate:
-    name: Merge Gate
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    if: ${{ always() }}
-    needs: [contract, frontend, backend, database]
-    steps:
-      - name: Require all quality checks to succeed
-        env:
-          CONTRACT: ${{ needs.contract.result }}
-          FRONTEND: ${{ needs.frontend.result }}
-          BACKEND: ${{ needs.backend.result }}
-          DATABASE: ${{ needs.database.result }}
-        run: |
-          printf 'Contract: %s\nFrontend: %s\nBackend: %s\nDatabase: %s\n' "$CONTRACT" "$FRONTEND" "$BACKEND" "$DATABASE"
-          if [ "$CONTRACT" != success ] || [ "$FRONTEND" != success ] || [ "$BACKEND" != success ] || [ "$DATABASE" != success ]; then
-            echo 'One or more required checks failed, were cancelled, or were skipped.'
-            exit 1
-          fi
-          echo 'All required checks passed. Leader review is still required.'
-
   database:
-    name: Database Check
+    name: Database Check (PostgreSQL 16)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -109,20 +88,19 @@ jobs:
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: qbh_ci
+          POSTGRES_DB: quan_bia_hoi
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d qbh_ci"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      DATABASE_URL: postgres://postgres:postgres@localhost:5432/qbh_ci
-      NODE_ENV: test
+          --health-cmd="pg_isready -U postgres -d quan_bia_hoi"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     defaults:
       run:
         working-directory: backend
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/quan_bia_hoi
     steps:
       - uses: actions/checkout@v4
         with:
@@ -142,9 +120,35 @@ jobs:
             git status --porcelain -- drizzle
             exit 1
           fi
-      - name: Apply migrations on PostgreSQL 16
+      - name: Apply Drizzle migrations (PostgreSQL 16)
         run: npm run db:migrate
-      - name: Verify DB constraints (25 ca, mỗi ca ROLLBACK)
+      - name: Seed QA fixtures (QA01-QA09)
+        run: npm run db:seed:qa
+      - name: Seed demo data
+        run: npm run db:seed
+      - name: Verify 25 database constraints
         run: npm run db:verify
+      # Chạy cuối: integration test TRUNCATE dữ liệu trước mỗi ca
       - name: HTTP + Service + PostgreSQL integration tests
         run: npm test
+
+  merge-gate:
+    name: Merge Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: ${{ always() }}
+    needs: [contract, frontend, backend, database]
+    steps:
+      - name: Require all quality checks to succeed
+        env:
+          CONTRACT: ${{ needs.contract.result }}
+          FRONTEND: ${{ needs.frontend.result }}
+          BACKEND: ${{ needs.backend.result }}
+          DATABASE: ${{ needs.database.result }}
+        run: |
+          printf 'Contract: %s\nFrontend: %s\nBackend: %s\nDatabase (PG 16): %s\n' "$CONTRACT" "$FRONTEND" "$BACKEND" "$DATABASE"
+          if [ "$CONTRACT" != success ] || [ "$FRONTEND" != success ] || [ "$BACKEND" != success ] || [ "$DATABASE" != success ]; then
+            echo 'One or more required checks failed, were cancelled, or were skipped.'
+            exit 1
+          fi
+          echo 'All required checks passed. Leader review is still required.'

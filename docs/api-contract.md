@@ -1,12 +1,12 @@
 # API Contract — Hệ thống Quản lý Nhà hàng Bia hơi (v2.1)
 
-> **Nguồn chuẩn:** [CONTRACT.md](../CONTRACT.md) (`00_CONTRACT v2.1` + CR-01..05) và [W2_W3_TEAM_Master_Baseline_v1.md](./W2_W3_TEAM_Master_Baseline_v1.md) (A.4–A.8).
+> **Nguồn chuẩn:** [CONTRACT.md](../CONTRACT.md) (`00_CONTRACT v2.1` + CR-01..05), [W2_W3_TEAM_Master_Baseline_v1.md](./W2_W3_TEAM_Master_Baseline_v1.md) (A.4–A.8) và [W4_Implementation_Baseline_v1.md](./W4_Implementation_Baseline_v1.md) (phân tầng Backend & đặc tả M1–M4).
 > Tài liệu này **không tạo thêm quy tắc**: nếu có mâu thuẫn thì `CONTRACT.md` thắng. Kiểu dữ liệu TypeScript chính thức nằm ở `backend/src/shared/{contract,dto}.ts` (giống hệt bản `frontend/`).
-> **Owner:** TV4 (Data & API). Cần TV3 đồng thẩm định, TV1 phê duyệt trước khi merge.
+> **Phân tầng Backend đã xác nhận:** TV4 (Việt) phụ trách Database, Repository/Data Access Layer, Transaction Helper và DB Integration Tests; TV3 (Huy) phụ trách API Layer, Business Service Layer, Guard và Idempotency nghiệp vụ.
 
 ---
 
-## 0. Trạng thái triển khai (ghi trung thực)
+## 0. Trạng thái triển khai
 
 | Hạng mục | Trạng thái |
 |---|---|
@@ -17,7 +17,7 @@
 
 > Có schema và tài liệu này **không** có nghĩa backend đã hoàn tất. `501 NOT_IMPLEMENTED` chỉ được phép tồn tại ở scaffold, không được còn ở backend đã nghiệm thu (CONTRACT.md §12).
 
-**Điểm lệch cần Leader quyết định:** `backend/src/app.ts` trả `404 { error: { code: "NOT_FOUND" } }` cho path không tồn tại. Mã `NOT_FOUND` **không có** trong Error Catalog. Đề xuất: giữ như hành vi framework cho route ngoài `/api/v1/*` đã định nghĩa, không dùng cho nghiệp vụ; nếu cần chính thức hóa thì mở CR để đổi `CONTRACT.md` và `contract.ts`.
+**Lỗi hạ tầng ngoài Error Catalog (`NOT_FOUND`, `INTERNAL_ERROR`):** `backend/src/app.ts` / `http.ts` đang trả `404 NOT_FOUND` (path không tồn tại) và `500 INTERNAL_ERROR` (lỗi không mong đợi). Theo chỉ đạo Leader: tạm giữ hành vi runtime của framework, **không** dùng thay cho mã lỗi nghiệp vụ; chưa tự sửa `CONTRACT.md` hay `contract.ts` trong PR này (sẽ thống nhất qua Change Control cùng TV3/TV1).
 
 ---
 
@@ -180,13 +180,11 @@ Lỗi: `403 ROLE_REQUIRED`.
   ] } }
 ```
 
-**Thứ tự lỗi:** `ROLE_REQUIRED` → `FORBIDDEN_ROLE` → `IDEMPOTENCY_KEY_REQUIRED` / `VALIDATION_ERROR` (key > 128) → `VALIDATION_ERROR` (param/body) → replay/conflict → `404 SESSION_NOT_FOUND` → `409 SESSION_NOT_OPEN` → `404 MENU_ITEM_NOT_FOUND` → `409 MENU_ITEM_UNAVAILABLE` → `400 VALIDATION_ERROR` (tràn tiền).
-
-> Baseline A.5 chỉ chốt "kiểm OPEN trước availability" và "ID menu không tồn tại trả 404", phần còn lại để tài liệu này ghi. Thứ tự `MENU_ITEM_NOT_FOUND` → `MENU_ITEM_UNAVAILABLE` → overflow là **đề xuất của TV4, cần TV3/TV1 xác nhận**.
+**Thứ tự lỗi (theo `CONTRACT.md §12` và `W4_Implementation_Baseline_v1.md §6B`):** `ROLE_REQUIRED` → `FORBIDDEN_ROLE` → `IDEMPOTENCY_KEY_REQUIRED` / `VALIDATION_ERROR` (key > 128) → `VALIDATION_ERROR` (param/body) → replay (`201`) / `409 IDEMPOTENCY_KEY_CONFLICT` → `404 SESSION_NOT_FOUND` → `404 MENU_ITEM_NOT_FOUND` (mọi `menuItemId` phải tồn tại) → `409 SESSION_NOT_OPEN` → `409 MENU_ITEM_UNAVAILABLE` → `400 VALIDATION_ERROR` (tràn tiền INT32).
 
 **Giới hạn tiền (INT32):** tổng `quantity × unitPrice` của **toàn bộ dòng lịch sử** trong phiên (kể cả `CANCELLED/REJECTED`) cộng với Order mới không được vượt `2_147_483_647`. Vượt → `400 VALIDATION_ERROR` trước khi ghi DB. Phép nhân/cộng phải an toàn tràn số (dùng `BigInt` hoặc so sánh theo từng bước), không để tràn trước khi so sánh.
 
-**Transaction:** một transaction duy nhất: `SELECT ... FROM dining_sessions WHERE id = $1 FOR UPDATE` → **sau khi giữ lock** kiểm tra lại replay, trạng thái phiên, tồn tại/availability của món, overflow → cấp `roundNumber = MAX(round_number) + 1` trong lock → ghi `orders` + toàn bộ `order_items` (snapshot giá, `status = NEW`) + `idempotency_keys` (route, sessionId, key, hash, `201`, body). Mọi lỗi → rollback, không ghi Order dở dang.
+**Transaction:** một transaction duy nhất: `SELECT ... FROM dining_sessions WHERE id = $1 FOR UPDATE` → **sau khi giữ lock** kiểm tra lại replay/conflict, tồn tại `session` và toàn bộ `menuItem`, trạng thái `OPEN`, `isAvailable` của món, overflow → cấp `roundNumber = MAX(round_number) + 1` trong lock → ghi `orders` + toàn bộ `order_items` (snapshot giá, `status = NEW`) + `idempotency_keys` (route, sessionId, key, hash, `201`, body). Mọi lỗi → rollback, không ghi Order dở dang.
 
 **Idempotency:** xem §4.
 
@@ -353,9 +351,9 @@ Lệnh trong `backend/`: `npm run db:seed` (demo), `npm run db:seed:qa` (fixture
 | `QA03` | Bia 3 `SERVED`, gà `REJECTED`, chân gà `CANCELLED` (giá trị gốc 245.000) | API-08 `200`; bill/Payment = 45.000 |
 | `QA04` | Toàn bộ `NEW` | API-08/11 `409 ITEMS_NOT_SERVED`; API-10 `409 SESSION_NOT_BILL_REQUESTED` |
 | `QA05` | Nước lọc 0đ `SERVED` | API-11 `409 SESSION_NOT_EMPTY`; API-08 `200`; API-10 Payment = 0 |
-| `QA06` | `BILL_REQUESTED`, pending = 0 | API-10 `201`, Payment = 170.000, phiên `CLOSED` |
+| `QA06` | `BILL_REQUESTED`, pending = 0 (6 Bia hơi + 1 Gà nướng = **170.000đ**) | API-10 `201`, Payment = **170.000**, phiên `CLOSED`; dùng tạo Payment thật trước rồi retry cùng key để test replay (`201`) / khác payload (`409 IDEMPOTENCY_KEY_CONFLICT`) |
 | `QA07` | Chỉ `CANCELLED/REJECTED` | API-08 `409 SESSION_EMPTY`; API-11 `200` không Payment |
-| `QA08` | `CLOSED` đã có Payment | API-10 khác key `409 PAYMENT_ALREADY_EXISTS`; API ghi khác `409 SESSION_NOT_OPEN` |
+| `QA08` | `CLOSED` đã có Payment (không seed sẵn `idempotency_keys`) | Kiểm tra `409 PAYMENT_ALREADY_EXISTS` khi gọi API-10; mọi API ghi khác `409 SESSION_NOT_OPEN` *(không dùng `QA08` để test replay — dùng `QA06` tạo Payment thật trước)* |
 | `QA09` | Bàn trống | API-02 `201`; lần 2 `409 SESSION_ALREADY_ACTIVE` |
 
 > `sessionId` thực tế được in ra khi chạy `db:seed:qa`; reset bằng cách chạy lại lệnh (xóa toàn bộ dữ liệu, ID bắt đầu lại từ 1).
@@ -364,7 +362,8 @@ Lệnh trong `backend/`: `npm run db:seed` (demo), `npm run db:seed:qa` (fixture
 
 ## 7. Checklist rà soát trước khi merge
 
-- [ ] TV3 đồng thẩm định mục §3 (guard/transaction) và §4 (idempotency).
-- [ ] TV1 xác nhận thứ tự lỗi API-04 (đề xuất của TV4) và quyết định về `404 NOT_FOUND` ngoài catalog (§0).
-- [ ] Không thay đổi `CONTRACT.md`, `contract.ts`, `dto.ts` trong PR này; nếu có, chạy `node scripts/check-contract.mjs`.
-- [ ] Cập nhật mục §0 khi từng service được triển khai thật.
+- [x] Đã đồng bộ `docs/api-contract.md` với `CONTRACT.md §12` & `W4_Implementation_Baseline_v1.md §6B` (API-04 kiểm tồn tại `session` và `menuItem` trước `SESSION_NOT_OPEN`, rồi `MENU_ITEM_UNAVAILABLE` và overflow).
+- [x] Đã chốt `QA06 = 170.000đ` (dùng cho test thanh toán & replay) và `QA08` (dùng cho `PAYMENT_ALREADY_EXISTS`).
+- [x] Không thay đổi `CONTRACT.md`, `contract.ts`, `dto.ts` trong PR này (`NOT_FOUND`/`INTERNAL_ERROR` tạm giữ hành vi runtime, xử lý qua Change Control riêng với TV3/TV1).
+- [ ] TV3/TV1 review PR #7 và CI PostgreSQL 16 + Merge Gate đạt xanh.
+- [ ] Cập nhật mục §0 khi từng module (`M1 → M4`) được triển khai thật.
