@@ -142,6 +142,17 @@ describe('UC-02 Gọi món (API-03, API-04)', () => {
     const overflow = call('POST', `/dining-sessions/${s.id}/orders`, W, { items: [{ menuItemId: 9, quantity: 30 }] }, 'ov');
     expect([overflow.status, code(overflow)]).toEqual([400, 'VALIDATION_ERROR']);
   });
+
+  it('C05 thứ tự lỗi API-04 khớp backend: 404 phiên → 404 món → 409 OPEN → 409 hết món', () => {
+    const post = (sid: number, items: unknown, key: string) => call('POST', `/dining-sessions/${sid}/orders`, W, { items }, key);
+    expect(code(post(9999, [{ menuItemId: 999, quantity: 1 }], 'c1'))).toBe('SESSION_NOT_FOUND');
+    const s = data(call('POST', '/tables/4/dining-sessions', W, { guestCount: 2 }));
+    // món tạm hết đứng TRƯỚC món không tồn tại trong payload → vẫn trả 404 trước
+    expect(code(post(s.id, [{ menuItemId: 10, quantity: 1 }, { menuItemId: 999, quantity: 1 }], 'c2'))).toBe('MENU_ITEM_NOT_FOUND');
+    call('POST', `/dining-sessions/${s.id}/close-empty`, W);
+    expect(code(post(s.id, [{ menuItemId: 10, quantity: 1 }], 'c3'))).toBe('SESSION_NOT_OPEN');
+    expect(code(call('GET', '/khong-co', W))).toBe('ENDPOINT_NOT_FOUND');
+  });
 });
 
 describe('UC-03 / UC-04 / UC-05 (API-06, API-07)', () => {

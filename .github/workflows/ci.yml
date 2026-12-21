@@ -112,6 +112,14 @@ jobs:
           cache-dependency-path: backend/package-lock.json
       - name: Install dependencies
         run: npm ci
+      - name: Schema drift (schema.ts khớp migration đã commit)
+        run: |
+          npx drizzle-kit generate --name ci-drift-check
+          if [ -n "$(git status --porcelain -- drizzle)" ]; then
+            echo "::error::schema.ts thay đổi nhưng chưa commit migration (npm run db:generate)"
+            git status --porcelain -- drizzle
+            exit 1
+          fi
       - name: Apply Drizzle migrations (PostgreSQL 16)
         run: npm run db:migrate
       - name: Seed QA fixtures (QA01-QA09)
@@ -120,6 +128,9 @@ jobs:
         run: npm run db:seed
       - name: Verify 25 database constraints
         run: npm run db:verify
+      # Chạy cuối: integration test TRUNCATE dữ liệu trước mỗi ca
+      - name: HTTP + Service + PostgreSQL integration tests
+        run: npm test
 
   merge-gate:
     name: Merge Gate

@@ -33,3 +33,22 @@ export const notImplementedServices: Services = {
   pay: todo('pay'),
   closeEmpty: todo('closeEmpty'),
 };
+
+/**
+ * Service thật trên PostgreSQL 16 (TV3 Business Service + TV4 Repository).
+ * Import động để môi trường không có DB (unit test HTTP) không phải nạp driver pg.
+ */
+export async function createDbServices(): Promise<Services> {
+  const { getDb } = await import('../db/index.js');
+  const { createTablesService } = await import('../modules/tables/service.js');
+  const { createOrderingService } = await import('../modules/ordering/service.js');
+  const { createServiceModuleService } = await import('../modules/service/service.js');
+  const { createBillingService } = await import('../modules/billing/service.js');
+  const db = getDb();
+  return {
+    ...createTablesService(db),
+    ...createOrderingService(db),
+    ...createServiceModuleService(db),
+    ...createBillingService(db),
+  };
+}

@@ -12,7 +12,8 @@ export function AdminSession() {
   const bill = usePolling((signal) => api.getBill(id, { signal }), [id]);
   const [method, setMethod] = useState<PaymentMethod>('CASH');
   const [actionError, setActionError] = useState<unknown>(null);
-  const pay = useIdempotentAction((key: string) => api.pay(id, { method }, key));
+  // C02: phương thức được chụp lúc bấm; retry sau timeout dùng đúng key + phương thức cũ
+  const pay = useIdempotentAction((key: string, body: { method: PaymentMethod }) => api.pay(id, body, key));
 
   const s = session.data;
   const b = bill.data;
@@ -70,7 +71,11 @@ export function AdminSession() {
         )}
         {s.status === 'BILL_REQUESTED' && (
           <>
-            <select value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
+            <select
+              value={pay.unresolved?.payload.method ?? method}
+              disabled={!!pay.unresolved}
+              onChange={(e) => setMethod(e.target.value as PaymentMethod)}
+            >
               <option value="CASH">{LABEL_VI.paymentMethod.CASH}</option>
               <option value="TRANSFER">{LABEL_VI.paymentMethod.TRANSFER}</option>
             </select>
@@ -78,11 +83,11 @@ export function AdminSession() {
               className="primary"
               disabled={pay.pending || b.blockingItemCount > 0}
               onClick={async () => {
-                const r = await pay.run();
+                const r = await pay.run({ method });
                 if (r) nav('/admin/tables');
               }}
             >
-              Xác nhận đã thu {formatVND(b.grandTotal)} & đóng bàn
+              {pay.unresolved ? 'Thử lại xác nhận thu tiền' : `Xác nhận đã thu ${formatVND(b.grandTotal)} & đóng bàn`}
             </button>
           </>
         )}

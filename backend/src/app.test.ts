@@ -104,3 +104,25 @@ describe('HTTP contract layer', () => {
     expect(h3).not.toBe(h4);
   });
 });
+
+describe('C10 — phân loại lỗi hạ tầng', () => {
+  const failing = (err: unknown) =>
+    createApp({ ...notImplementedServices, listTables: async () => { throw err; } });
+
+  it('PostgreSQL không kết nối được → 503 SERVICE_UNAVAILABLE (không lộ chi tiết)', async () => {
+    const err = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), { code: 'ECONNREFUSED' });
+    const r = await request(failing(new Error('Failed query', { cause: err }))).get('/api/v1/tables').set('X-Role', 'WAITER');
+    expect([r.status, r.body.error.code]).toEqual([503, 'SERVICE_UNAVAILABLE']);
+    expect(r.body.error.message).not.toContain('5432');
+  });
+
+  it('lỗi không lường trước → 500 INTERNAL_ERROR', async () => {
+    const r = await request(failing(new TypeError('x is undefined'))).get('/api/v1/tables').set('X-Role', 'WAITER');
+    expect([r.status, r.body.error.code]).toEqual([500, 'INTERNAL_ERROR']);
+  });
+
+  it('endpoint không tồn tại → 404 ENDPOINT_NOT_FOUND', async () => {
+    const r = await request(app).get('/api/v1/khong-co').set('X-Role', 'WAITER');
+    expect([r.status, r.body.error.code]).toEqual([404, 'ENDPOINT_NOT_FOUND']);
+  });
+});

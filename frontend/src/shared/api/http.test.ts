@@ -23,11 +23,11 @@ describe('fetchTransport / request với BE thật', () => {
     vi.unstubAllGlobals();
   });
 
-  it('hết thời gian chờ → ApiError NETWORK_ERROR (để giữ Idempotency-Key và retry)', async () => {
+  it('hết thời gian chờ → ApiError REQUEST_TIMEOUT (lỗi phía client, kết quả chưa rõ → giữ key để retry)', async () => {
     vi.useFakeTimers();
     vi.stubGlobal('fetch', vi.fn(hangingFetch));
     const p = request('GET', '/tables');
-    const assertion = expect(p).rejects.toMatchObject({ status: 0, code: 'NETWORK_ERROR' });
+    const assertion = expect(p).rejects.toMatchObject({ status: 0, code: 'REQUEST_TIMEOUT', category: 'CLIENT', outcomeUnknown: true });
     await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 1);
     await assertion;
   });
@@ -49,7 +49,7 @@ describe('fetchTransport / request với BE thật', () => {
     vi.stubGlobal('fetch', vi.fn(() => textResponse(502, '<html>Bad Gateway</html>')));
     const err = await request('GET', '/tables').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);
-    expect(err).toMatchObject({ status: 502, code: 'UNKNOWN_ERROR' });
+    expect(err).toMatchObject({ status: 502, code: 'SERVICE_UNAVAILABLE', category: 'INFRASTRUCTURE', outcomeUnknown: true });
   });
 
   it('lỗi chuẩn { error } → giữ nguyên code/message từ BE', async () => {
@@ -63,9 +63,9 @@ describe('fetchTransport / request với BE thật', () => {
     });
   });
 
-  it('2xx thiếu wrapper { data } → UNKNOWN_ERROR thay vì trả undefined cho màn hình', async () => {
+  it('2xx thiếu wrapper { data } → INVALID_RESPONSE thay vì trả undefined cho màn hình', async () => {
     vi.stubGlobal('fetch', vi.fn(() => textResponse(200, JSON.stringify([{ id: 1 }]))));
-    await expect(request('GET', '/tables')).rejects.toMatchObject({ code: 'UNKNOWN_ERROR' });
+    await expect(request('GET', '/tables')).rejects.toMatchObject({ code: 'INVALID_RESPONSE', category: 'CLIENT' });
   });
 
   it('gắn X-Role và Idempotency-Key vào request', async () => {

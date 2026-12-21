@@ -83,12 +83,53 @@ export const ERROR_HTTP_STATUS = {
   MENU_ITEM_UNAVAILABLE: 409,
   PAYMENT_ALREADY_EXISTS: 409,
   IDEMPOTENCY_KEY_CONFLICT: 409,
+  // --- Hạ tầng (máy chủ), không phải quy tắc nghiệp vụ ---
+  ENDPOINT_NOT_FOUND: 404,
+  INTERNAL_ERROR: 500,
   NOT_IMPLEMENTED: 501,
+  SERVICE_UNAVAILABLE: 503,
 } as const;
 export type ErrorCode = keyof typeof ERROR_HTTP_STATUS;
 
 export interface ApiErrorBody {
   error: { code: ErrorCode; message: string };
+}
+
+/**
+ * Phân loại lỗi (C10):
+ *  - BUSINESS: lỗi do request/nghiệp vụ, máy chủ đã xử lý xong và KHÔNG ghi gì → không retry cùng ý định.
+ *  - INFRASTRUCTURE: lỗi phía máy chủ/DB → kết quả có thể chưa rõ.
+ *  - CLIENT: lỗi sinh ra ở trình duyệt, không có phản hồi hợp lệ từ máy chủ → kết quả chưa rõ.
+ */
+export type ErrorCategory = 'BUSINESS' | 'INFRASTRUCTURE' | 'CLIENT';
+
+export const INFRASTRUCTURE_ERROR_CODES = [
+  'ENDPOINT_NOT_FOUND',
+  'INTERNAL_ERROR',
+  'NOT_IMPLEMENTED',
+  'SERVICE_UNAVAILABLE',
+] as const satisfies readonly ErrorCode[];
+
+/** Mã chỉ do Frontend tạo ra, không bao giờ xuất hiện trong body của Backend */
+export const CLIENT_ERROR_CODES = ['NETWORK_ERROR', 'REQUEST_TIMEOUT', 'INVALID_RESPONSE'] as const;
+export type ClientErrorCode = (typeof CLIENT_ERROR_CODES)[number];
+export type AnyErrorCode = ErrorCode | ClientErrorCode;
+
+export function errorCategory(code: AnyErrorCode): ErrorCategory {
+  if ((CLIENT_ERROR_CODES as readonly string[]).includes(code)) return 'CLIENT';
+  if ((INFRASTRUCTURE_ERROR_CODES as readonly string[]).includes(code)) return 'INFRASTRUCTURE';
+  return 'BUSINESS';
+}
+
+/**
+ * true khi KHÔNG biết máy chủ đã ghi hay chưa (timeout, mất mạng, phản hồi hỏng, 500/503).
+ * Khi đó FE phải giữ nguyên Idempotency-Key + payload để retry (CONTRACT §14).
+ * 404 ENDPOINT_NOT_FOUND và 501 NOT_IMPLEMENTED là chắc chắn chưa ghi.
+ */
+export function isOutcomeUnknown(code: AnyErrorCode): boolean {
+  return (
+    errorCategory(code) === 'CLIENT' || code === 'INTERNAL_ERROR' || code === 'SERVICE_UNAVAILABLE'
+  );
 }
 
 // ===== Quy tắc chuyển trạng thái OrderItem (DEC-03, BR-06, BR-07, BR-08) =====

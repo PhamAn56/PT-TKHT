@@ -8,6 +8,7 @@
  */
 import type { NextFunction, Request, Response } from 'express';
 import { ZodError, type ZodTypeAny, type z } from 'zod';
+import { isDatabaseUnavailable } from './db-errors.js';
 import {
   ERROR_HTTP_STATUS,
   MAX_IDEMPOTENCY_KEY_LENGTH,
@@ -109,6 +110,18 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
   if (err instanceof SyntaxError) {
     return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'JSON không hợp lệ' } });
   }
-  console.error(err);
+  // Lỗi hạ tầng (C10): không lộ chi tiết nội bộ ra client, chỉ log phía máy chủ
+  if (isDatabaseUnavailable(err)) {
+    console.error('[503] PostgreSQL không sẵn sàng:', err);
+    return res
+      .status(503)
+      .json({ error: { code: 'SERVICE_UNAVAILABLE', message: 'Cơ sở dữ liệu tạm thời không sẵn sàng' } });
+  }
+  console.error('[500]', err);
   return res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'Lỗi máy chủ' } });
+}
+
+/** Endpoint không tồn tại → 404 ENDPOINT_NOT_FOUND (lỗi hạ tầng, không phải *_NOT_FOUND nghiệp vụ) */
+export function endpointNotFound(_req: Request, res: Response) {
+  res.status(404).json({ error: { code: 'ENDPOINT_NOT_FOUND', message: 'Không có endpoint' } });
 }
