@@ -31,7 +31,7 @@ jobs:
         run: node scripts/check-contract.mjs
       - name: Check unresolved Git merge conflict markers
         run: |
-          if git grep -nE '^(<<<<<<< |=======$|>>>>>>> )' -- ':!.github/workflows/ci.yml'; then
+          if git grep -nE '^(<<<<<<< |=======\r?$|>>>>>>> )' -- ':!.github/workflows/ci.yml'; then
             echo '::error::Phát hiện Git merge conflict marker chưa được xử lý trong kho lưu trữ.'
             exit 1
           fi
