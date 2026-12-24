@@ -924,7 +924,7 @@ Bàn giao cho TV5 (Đức Anh) xử lý trên `feature/TV5_QA_BAO_CAO`:
 ```mermaid
 flowchart TD
   subgraph WAITER["WAITER (Mobile M-01 / M-02)"]
-    A1(["Bắt đầu UC-01"]) --> A2["Gọi API-01 GET /tables (poll 3s)"]
+    A1(["Bắt đầu UC-01 (WAITER)"]) --> A2["Gọi API-01 GET /tables (poll 3s)"]
     A2 --> A3{"Chọn bàn AVAILABLE?"}
     A3 -- "Không (OCCUPIED / BILLING)" --> A4["Điều hướng sang M-02 gọi API-05 xem phiên hiện có"]
     A4 --> AEND(["Kết thúc UC-01"])
@@ -945,10 +945,15 @@ flowchart TD
     B5 -- "Không" --> B6["201 { data: DiningSessionDto }"]
   end
 
-  subgraph MGR["MANAGER (Desktop D-01)"]
-    B6 --> M1["Poll API-01 (3s) thấy bàn chuyển OCCUPIED\n(Không có nút mở bàn)"]
+  subgraph MGR["MANAGER (Desktop D-01 / D-03 — Luồng xem bàn độc lập)"]
+    M0(["Bắt đầu UC-01 (MANAGER)"]) --> M1["Gọi API-01 GET /tables (poll 3s)\nXem trạng thái dẫn xuất (không có nút mở bàn)"]
+    M1 --> M2{"Chọn bàn có phiên active\n(OCCUPIED / BILLING)?"}
+    M2 -- "Có" --> M3["Điều hướng sang D-03 gọi API-05 xem chi tiết phiên"]
+    M2 -- "Không (chỉ quan sát)" --> MEND(["Kết thúc xem bàn (MANAGER)"])
+    M3 --> MEND
   end
 
+  B6 -. "Poll 3s cập nhật OCCUPIED" .-> M1
   A6 -. "Timeout / Mất mạng / 5xx\n(API-02 không có Idempotency-Key)" .-> T1["Không tự retry mù; refresh API-01 đối soát bàn"]
   T1 --> A2
   E1 & E2 & E3 & E4 --> AERR["Hiển thị lỗi, mở khóa nút & refresh API-01"]
@@ -1028,18 +1033,22 @@ flowchart TD
     S5 -- "Không" --> SE4["409 INVALID_STATUS_TRANSITION"]
     S5 -- "Có" --> S6{"Role khớp cặp chuyển?"}
     S6 -- "Không" --> SE5["403 FORBIDDEN_ROLE"]
-    S6 -- "Có" --> S7["UPDATE order_items.status (không đổi menu_items.is_available)\nLỗi DB → ROLLBACK; Thành công → COMMIT"]
-    S7 --> S8["200 { data: OrderItemDto }"]
+    S6 -- "Có" --> S7["UPDATE order_items.status (không đổi menu_items.is_available)"]
+    S7 --> S7OK{"Ghi DB thành công?"}
+    S7OK -- "Lỗi DB / Constraint" --> SRB["ROLLBACK toàn bộ transaction\n500 / 503 (giữ nguyên trạng thái cũ)"]
+    S7OK -- "Thành công" --> S8["COMMIT → 200 { data: OrderItemDto }"]
   end
 
   subgraph WAITER["WAITER (Mobile M-02 — UC-05 hỗ trợ bắt buộc)"]
-    S8 --> W1["Poll API-05 thấy món READY / REJECTED + rejectReason"]
-    W1 --> W2{"Món READY?"}
-    W2 -- "Có" --> W3["Khóa nút in-flight, xác nhận mang đủ quantity\nAPI-07 PATCH: READY -> SERVED"]
-    W2 -- "Không (SERVED / REJECTED)" --> WEND(["Cập nhật tiến độ bàn & kết thúc vòng UC-04/05"])
+    S8 --> SSTATE{"Phân loại trạng thái mới của dòng món?"}
+    SSTATE -- "Đang chế biến (PREPARING)" --> K2
+    SSTATE -- "Chờ phục vụ (READY)" --> W1["M-02 poll API-05 thấy món READY"]
+    W1 --> W3["Khóa nút in-flight, xác nhận mang đủ quantity\nAPI-07 PATCH: READY -> SERVED"]
+    SSTATE -- "Trạng thái kết thúc (SERVED / REJECTED)" --> WEND(["Cập nhật tiến độ / rejectReason / servedTotal & kết thúc vòng UC-04/05"])
   end
 
   K4 & K5 & K6 & W3 -. "Timeout / Mất mạng / 5xx\n(API-07 không có Idempotency-Key)" .-> ST1["Không tự retry mù; refresh API-06 / API-05 đối soát trạng thái mới"]
+  SRB --> ST1
   SE1 & SE2 & SE3 & SE4 & SE5 --> SERR["Hiển thị lỗi (stale state / sai role / phiên đóng) & refresh API-06 / API-05"]
   ST1 & SERR --> WEND
 ```
@@ -1049,8 +1058,10 @@ flowchart TD
 ```mermaid
 flowchart TD
   subgraph REQ["WAITER / MANAGER (M-02 hoặc D-03 — UC-06 hỗ trợ bắt buộc)"]
-    P1(["Bắt đầu UC-06 / UC-07"]) --> P2["Gọi API-05 & API-09 xem phiếu tính tiền\n(billable = SERVED, discount=0, vat=0)"]
-    P2 --> P3["Khóa nút in-flight, gửi API-08 POST /dining-sessions/{id}/bill-request"]
+    P1(["Bắt đầu UC-06 / UC-07"]) --> P2["Gọi API-05 & API-09 xem chi tiết & phiếu tính tiền\n(billable = SERVED, discount=0, vat=0)"]
+    P2 --> PCHK{"Phiên đã BILL_REQUESTED?"}
+    PCHK -- "Chưa (OPEN)" --> P3["Khóa nút in-flight, gửi API-08 POST /dining-sessions/{id}/bill-request"]
+    PCHK -- "Đã BILL_REQUESTED (MANAGER trên D-03)" --> P4
   end
 
   subgraph BE8["Backend & PG16 (API-08)"]
@@ -1061,15 +1072,19 @@ flowchart TD
     G3 -- "Không" --> GE1["404 SESSION_NOT_FOUND"]
     G3 -- "Có" --> G4{"OPEN & pendingCount=0 & servedCount>0?"}
     G4 -- "Không" --> GE2["409 SESSION_NOT_OPEN / ITEMS_NOT_SERVED / SESSION_EMPTY"]
-    G4 -- "Đạt (kể cả món SERVED 0đ)" --> G5["UPDATE status = BILL_REQUESTED → COMMIT → 200"]
+    G4 -- "Đạt (kể cả món SERVED 0đ)" --> G5["UPDATE status = BILL_REQUESTED"]
+    G5 --> G5OK{"Ghi DB thành công?"}
+    G5OK -- "Lỗi DB" --> GRB["ROLLBACK → 500 / 503"]
+    G5OK -- "Thành công" --> G6["COMMIT → 200 { data: DiningSessionDto }"]
   end
 
   P3 -. "Timeout / Mất mạng / 5xx (API-08)" .-> GT1["Không tự retry mù; refresh API-05 đối soát trạng thái phiên"]
+  GRB --> GT1
   GE0 & GE1 & GE2 & GT1 --> GERR["Hiển thị lỗi / trạng thái thực tế"]
   GERR --> PEND(["Kết thúc UC-06 / UC-07"])
 
   subgraph PAY["MANAGER (Desktop D-03 — Mô phỏng Thu ngân · UC-07)"]
-    G5 --> P4["Poll API-05 / API-09 thấy BILL_REQUESTED\nChọn CASH hoặc TRANSFER (xác nhận thủ công)"]
+    G6 --> P4["Phiên ở BILL_REQUESTED (qua poll API-05/09 hoặc vừa chuyển)\nChọn CASH hoặc TRANSFER (xác nhận thủ công)"]
     P4 --> P5["useIdempotentAction chụp snapshot (Idempotency-Key + method)\nLưu sessionStorage theo scope, khóa đổi phương thức"]
     P5 --> P6["Gửi API-10 POST /dining-sessions/{id}/payments"]
   end
