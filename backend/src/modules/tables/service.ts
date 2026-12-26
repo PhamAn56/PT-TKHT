@@ -2,7 +2,7 @@
  * MODULE 01 — tables · Business Service (owner: TV3 — Huy · reviewer: TV4 — Việt)
  * API-01, API-02, API-05 · UC-01 (W4 Baseline §6)
  */
-import type { AppDatabase } from '../../db/index.js';
+import { withReadSnapshot, type AppDatabase } from '../../db/index.js';
 import { calcGrandTotal, canCloseEmpty, canRequestBill, countPendingItems, deriveTableStatus } from '../../shared/contract.js';
 import { toIsoDateTime } from '../../shared/datetime.js';
 import { isUniqueViolation } from '../../shared/db-errors.js';
@@ -17,9 +17,9 @@ export const ACTIVE_SESSION_CONSTRAINT = 'dining_sessions_one_active_per_table_i
 
 export function createTablesService(db: AppDatabase): TablesService {
   return {
-    // API-01
+    // API-01 — phiên và số món chờ đọc chung 1 snapshot (INT-12)
     async listTables(): Promise<TableDto[]> {
-      const rows = await findTablesWithActiveSessions(db);
+      const rows = await withReadSnapshot(findTablesWithActiveSessions);
       return rows.map(({ table, session, pendingItemCount, readyItemCount }) => ({
         id: table.id,
         code: table.code,
@@ -58,15 +58,18 @@ export function createTablesService(db: AppDatabase): TablesService {
       }
     },
 
-    // API-05
+    // API-05 — 4 truy vấn đọc chung 1 snapshot, chạy tuần tự trên cùng kết nối (INT-12)
     async getSessionDetail(sessionId): Promise<SessionDetailDto> {
-      const row = await findSessionWithTable(db, sessionId);
-      if (!row) throw new AppError('SESSION_NOT_FOUND', `Không tìm thấy phiên #${sessionId}`);
-      const [orderRows, items, payment] = await Promise.all([
-        findOrdersBySession(db, sessionId),
-        findItemsBySession(db, sessionId),
-        findPaymentBySession(db, sessionId),
-      ]);
+      const { row, orderRows, items, payment } = await withReadSnapshot(async (tx) => {
+        const found = await findSessionWithTable(tx, sessionId);
+        if (!found) throw new AppError('SESSION_NOT_FOUND', `Không tìm thấy phiên #${sessionId}`);
+        return {
+          row: found,
+          orderRows: await findOrdersBySession(tx, sessionId),
+          items: await findItemsBySession(tx, sessionId),
+          payment: await findPaymentBySession(tx, sessionId),
+        };
+      });
       const s = row.session;
       return {
         ...toSessionDto(s),

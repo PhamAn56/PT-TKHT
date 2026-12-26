@@ -41,10 +41,10 @@ flowchart LR
 
 ```mermaid
 stateDiagram-v2
-  [*] --> OPEN: API-02 (WAITER)\n[Table.displayStatus = OCCUPIED]
-  OPEN --> BILL_REQUESTED: API-08 (WAITER / MANAGER)\n[pendingCount=0, servedCount>0]\n[Table.displayStatus = BILLING]
-  BILL_REQUESTED --> CLOSED: API-10 (MANAGER, Idempotency-Key)\n[Payment PAID + closed_at atomic]\n[Table.displayStatus = AVAILABLE]
-  OPEN --> CLOSED: API-11 (WAITER / MANAGER)\n[pendingCount=0, servedCount=0, no Payment]\n[Table.displayStatus = AVAILABLE]
+  [*] --> OPEN: API-02 (WAITER)<br/>[Table.displayStatus = OCCUPIED]
+  OPEN --> BILL_REQUESTED: API-08 (WAITER / MANAGER)<br/>[pendingCount=0, servedCount>0]<br/>[Table.displayStatus = BILLING]
+  BILL_REQUESTED --> CLOSED: API-10 (MANAGER, Idempotency-Key)<br/>[Payment PAID + closed_at atomic]<br/>[Table.displayStatus = AVAILABLE]
+  OPEN --> CLOSED: API-11 (WAITER / MANAGER)<br/>[pendingCount=0, servedCount=0, no Payment]<br/>[Table.displayStatus = AVAILABLE]
   CLOSED --> [*]
 ```
 
@@ -66,109 +66,233 @@ stateDiagram-v2
 
 ---
 
-## 3. Class Diagram (Đồng bộ Service · Repository · Shared · DTO)
+## 3. Class Diagram
+
+### 3.1. Thực thể nghiệp vụ (khớp `backend/src/db/schema.ts`, xem [ERD v2](./ERD_Data_Dictionary_v2.md))
 
 ```mermaid
 classDiagram
-  class Services {
-    +tables: TablesService
-    +ordering: OrderingService
-    +service: ServiceModuleService
-    +billing: BillingService
+  direction LR
+  class Table {
+    +id: int
+    +code: string
+    +location: string
+    +capacity: int
+    +/displayStatus: TableDisplayStatus
   }
+  class DiningSession {
+    +id: int
+    +tableId: int
+    +guestCount: int
+    +status: SessionStatus
+    +openedAt: timestamptz
+    +closedAt: timestamptz [0..1]
+    +note: string [0..1]
+  }
+  class Order {
+    +id: int
+    +sessionId: int
+    +roundNumber: int
+    +createdAt: timestamptz
+    +note: string [0..1]
+  }
+  class OrderItem {
+    +id: int
+    +orderId: int
+    +menuItemId: int
+    +quantity: int
+    +unitPriceSnapshot: int
+    +status: OrderItemStatus
+    +rejectReason: string [0..1]
+    +note: string [0..1]
+    +updatedAt: timestamptz
+  }
+  class MenuItem {
+    +id: int
+    +name: string
+    +category: MenuCategory
+    +unit: string
+    +price: int
+    +isAvailable: boolean
+  }
+  class Payment {
+    +id: int
+    +sessionId: int
+    +totalAmount: int
+    +method: PaymentMethod
+    +paidAt: timestamptz
+    +status: PaymentStatus
+  }
+  Table "1" --> "0..*" DiningSession : tối đa 1 phiên chưa CLOSED
+  DiningSession "1" *-- "0..*" Order
+  Order "1" *-- "1..30" OrderItem
+  MenuItem "1" <-- "0..*" OrderItem : snapshot giá
+  DiningSession "1" --> "0..1" Payment
+```
+
+- `/displayStatus` là thuộc tính dẫn xuất từ phiên đang hoạt động (`deriveTableStatus`), không có cột trong DB.
+- DTO đổi tên `unitPriceSnapshot` thành `unitPrice`; `lineTotal` tính khi trả về, không lưu. `Order` không có trạng thái.
+- `idempotency_keys` là bảng hạ tầng, không phải thực thể nghiệp vụ.
+
+### 3.2. Service, Shared và Repository
+
+Service và Shared do TV3 sở hữu; Repository và helper transaction do TV4 sở hữu. Các lớp là interface hoặc module TypeScript, không phải class khởi tạo bằng `new`.
+
+```mermaid
+classDiagram
   class TablesService {
-    +listTables() Promise~TableDto[]~
-    +openSession(tableId, body) Promise~DiningSessionDto~
-    +getSessionDetail(sessionId) Promise~SessionDetailDto~
+    <<interface>>
+    +listTables() TableDto[]
+    +openSession(tableId, body) DiningSessionDto
+    +getSessionDetail(sessionId) SessionDetailDto
   }
   class OrderingService {
-    +listMenuItems() Promise~MenuItemDto[]~
-    +createOrder(sessionId, key, body) Promise~WireResponse~OrderDto~~
+    <<interface>>
+    +listMenuItems() MenuItemDto[]
+    +createOrder(sessionId, body, idempotencyKey) WireResponse~OrderDto~
   }
   class ServiceModuleService {
-    +listKitchenItems(statuses) Promise~KitchenItemDto[]~
-    +updateOrderItemStatus(itemId, role, body) Promise~OrderItemDto~
+    <<interface>>
+    +listKitchenItems(statuses) KitchenItemDto[]
+    +updateOrderItemStatus(itemId, role, body) OrderItemDto
   }
   class BillingService {
-    +requestBill(sessionId) Promise~DiningSessionDto~
-    +getBill(sessionId) Promise~BillDto~
-    +pay(sessionId, key, body) Promise~WireResponse~PaymentResult~~
-    +closeEmpty(sessionId) Promise~DiningSessionDto~
+    <<interface>>
+    +requestBill(sessionId) DiningSessionDto
+    +getBill(sessionId) BillDto
+    +pay(sessionId, body, idempotencyKey) WireResponse~PaymentAndSession~
+    +closeEmpty(sessionId) DiningSessionDto
   }
-  class DbTransactionHelpers {
-    +withSessionLock(sessionId, fn) Promise~T~
-    +withReadSnapshot(fn) Promise~T~
-  }
-  class IdempotentHelper {
+  class Idempotent {
+    <<module>>
     +idempotencyScope(route, sessionId, key, payload) IdempotencyScope
-    +findReplay(tx, scope) Promise~WireResponse~T~ | undefined~
-    +saveReplay(tx, scope, data) Promise~WireResponse~T~~
+    +findReplay(tx, scope) WireResponse [0..1]
+    +saveReplay(tx, scope, data) WireResponse
   }
-  class Repositories {
-    +tables/repository.ts
-    +ordering/repository.ts
-    +billing/repository.ts
-    +shared/repository-common.ts
+  class DbHelpers {
+    <<module>>
+    +withSessionLock(sessionId, callback)
+    +withReadSnapshot(callback)
   }
-
-  Services --> TablesService
-  Services --> OrderingService
-  Services --> ServiceModuleService
-  Services --> BillingService
-  TablesService --> DbTransactionHelpers
-  OrderingService --> DbTransactionHelpers
-  ServiceModuleService --> DbTransactionHelpers
-  BillingService --> DbTransactionHelpers
-  OrderingService --> IdempotentHelper
-  BillingService --> IdempotentHelper
-  TablesService --> Repositories
-  OrderingService --> Repositories
-  ServiceModuleService --> Repositories
-  BillingService --> Repositories
+  class TablesRepository {
+    <<module>>
+    +findTablesWithActiveSessions(q)
+    +insertDiningSession(q, values)
+    +findSessionWithTable(q, sessionId)
+    +updateSessionStatus(q, sessionId, status, closedAt)
+  }
+  class OrderingRepository {
+    <<module>>
+    +findAllMenuItems(q)
+    +findMenuItemsByIds(q, ids)
+    +findMaxRoundNumber(tx, sessionId)
+    +sumHistoricalLineValue(tx, sessionId)
+    +insertOrder(tx, values)
+    +insertOrderItems(tx, values)
+  }
+  class BillingRepository {
+    <<module>>
+    +insertPayment(tx, values)
+  }
+  class RepositoryCommon {
+    <<module>>
+    +findTableById(q, tableId)
+    +findOrdersBySession(q, sessionId)
+    +findItemsBySession(q, sessionId)
+    +findItemsByOrder(q, orderId)
+    +findItemById(q, itemId)
+    +findKitchenItems(q, statuses)
+    +findPaymentBySession(q, sessionId)
+    +lockItem(tx, itemId)
+    +updateItemStatus(tx, itemId, status, rejectReason)
+    +findIdempotencyRecord(tx, route, sessionId, key)
+    +insertIdempotencyRecord(tx, record)
+  }
+  TablesService ..> TablesRepository
+  TablesService ..> RepositoryCommon
+  TablesService ..> DbHelpers : snapshot
+  OrderingService ..> OrderingRepository
+  OrderingService ..> RepositoryCommon
+  OrderingService ..> DbHelpers : khóa phiên
+  OrderingService ..> Idempotent
+  ServiceModuleService ..> RepositoryCommon
+  ServiceModuleService ..> DbHelpers : khóa phiên
+  BillingService ..> TablesRepository
+  BillingService ..> BillingRepository
+  BillingService ..> RepositoryCommon
+  BillingService ..> DbHelpers : khóa phiên và snapshot
+  BillingService ..> Idempotent
+  Idempotent ..> RepositoryCommon
 ```
+
+Mọi phương thức service và repository đều bất đồng bộ; sơ đồ lược bỏ `Promise` và chỉ liệt kê hàm mà service đang gọi.
 
 ---
 
 ## 4. Sequence Diagrams (`SD-01` .. `SD-04` — Giữ nguyên mã Master Baseline)
+
+Quy ước chung: `API` là boundary, gồm middleware `X-Role` → quyền endpoint → `Idempotency-Key` (API-04/10) → Zod. Lỗi ở các bước này trả `403`/`400` trước khi gọi service nên không vẽ lại. Mọi `AppError` hoặc lỗi DB trong transaction đều dẫn tới `ROLLBACK` và không lưu replay.
 
 ### 4.1. `SD-01` — Mở bàn & Gọi món (`UC-01`, `UC-02` · `API-01..05`)
 
 ```mermaid
 sequenceDiagram
   autonumber
-  actor W as WAITER (M-01/M-03)
-  participant FE as Frontend (hooks.ts)
-  participant API as Express Routes + Zod
-  participant SVC as Tables/Ordering Service
-  participant PG as PostgreSQL 16
+  actor W as WAITER
+  participant FE as Frontend M-01, M-02, M-03
+  participant API as Express Routes
+  participant SVC as TablesService, OrderingService
+  participant R as Repository
+  participant PG as PostgreSQL
 
-  W->>FE: Mở bàn AVAILABLE (guestCount, note)
-  FE->>API: POST /api/v1/tables/:id/dining-sessions (X-Role: WAITER)
+  FE->>API: GET /tables (API-01, polling 3 giây)
+  API->>SVC: listTables()
+  SVC->>R: withReadSnapshot, findTablesWithActiveSessions
+  R->>PG: SELECT trong REPEATABLE READ, READ ONLY
+  API-->>FE: 200 TableDto[]
+
+  W->>FE: Chọn bàn AVAILABLE, nhập số khách
+  FE->>API: POST /tables/:tableId/dining-sessions (API-02)
   API->>SVC: openSession(tableId, body)
-  SVC->>PG: INSERT dining_sessions (partial unique index WHERE status<>CLOSED)
-  alt Trùng phiên active (23505)
-    PG-->>SVC: unique_violation
-    SVC-->>FE: 409 SESSION_ALREADY_ACTIVE
-  else Thành công
-    PG-->>SVC: DiningSession (OPEN)
-    SVC-->>FE: 201 { data: DiningSessionDto }
+  SVC->>R: findTableById
+  alt Không có bàn
+    API-->>FE: 404 TABLE_NOT_FOUND
+  else Có bàn
+    SVC->>R: insertDiningSession
+    R->>PG: INSERT dining_sessions
+    alt 23505 trên dining_sessions_one_active_per_table_idx
+      API-->>FE: 409 SESSION_ALREADY_ACTIVE
+    else Thành công
+      API-->>FE: 201 DiningSessionDto (OPEN)
+    end
   end
 
-  W->>FE: Gửi giỏ hàng (1..30 dòng)
-  FE->>FE: useIdempotentAction chụp snapshot (key, payload) vào sessionStorage
-  FE->>API: POST /api/v1/dining-sessions/:id/orders (Idempotency-Key)
-  API->>SVC: createOrder(sessionId, key, body)
-  SVC->>PG: BEGIN TX + SELECT dining_sessions FOR UPDATE
-  SVC->>PG: findReplay(tx, route, sessionId, key)
-  alt Trùng key + trùng hash
-    PG-->>SVC: WireResponse (201, { data })
-    SVC-->>FE: 201 Replay (không bọc đôi)
-  else Trùng key + khác hash
-    SVC-->>FE: 409 IDEMPOTENCY_KEY_CONFLICT
-  else Ý định mới hợp lệ (OPEN, available, không overflow INT32)
-    SVC->>PG: INSERT orders + order_items (unit_price_snapshot) + idempotency_keys
-    PG-->>SVC: COMMIT (lỗi bất kỳ bước nào → ROLLBACK)
-    SVC-->>FE: 201 { data: OrderDto }
+  FE->>API: GET /dining-sessions/:sessionId (API-05), GET /menu-items (API-03)
+  API-->>FE: 200 SessionDetailDto, 200 MenuItemDto[]
+  W->>FE: Xác nhận giỏ hàng
+  FE->>FE: Lưu key và payload cố định vào sessionStorage
+  FE->>API: POST /dining-sessions/:sessionId/orders (API-04)
+  API->>SVC: createOrder(sessionId, body, idempotencyKey)
+  SVC->>PG: BEGIN, SELECT dining_sessions FOR UPDATE (withSessionLock)
+  SVC->>R: findReplay → findIdempotencyRecord
+  alt Trùng key, trùng hash
+    API-->>FE: 201 với body đã lưu (replay)
+  else Trùng key, khác hash
+    API-->>FE: 409 IDEMPOTENCY_KEY_CONFLICT
+  else Key mới
+    SVC->>R: findMenuItemsByIds, sumHistoricalLineValue, findMaxRoundNumber
+    alt Vi phạm guard, lấy lỗi đầu tiên
+      SVC->>PG: ROLLBACK
+      API-->>FE: 404 SESSION_NOT_FOUND → 404 MENU_ITEM_NOT_FOUND → 409 SESSION_NOT_OPEN → 409 MENU_ITEM_UNAVAILABLE → 400 VALIDATION_ERROR
+    else Hợp lệ
+      SVC->>R: insertOrder, insertOrderItems, saveReplay
+      R->>PG: INSERT orders, order_items, idempotency_keys
+      SVC->>PG: COMMIT
+      API-->>FE: 201 OrderDto
+    end
+  end
+  opt Mất phản hồi hoặc 5xx
+    FE->>API: Gửi lại đúng key và payload cũ
   end
 ```
 
@@ -179,30 +303,43 @@ sequenceDiagram
   autonumber
   actor M as MANAGER (D-02)
   actor W as WAITER (M-02)
-  participant API as Express Routes + Zod
+  participant FE as Frontend D-02, M-02
+  participant API as Express Routes
   participant SVC as ServiceModuleService
-  participant PG as PostgreSQL 16
+  participant R as RepositoryCommon
+  participant PG as PostgreSQL
 
-  M->>API: GET /api/v1/order-items (X-Role: MANAGER)
-  API->>PG: SELECT NEW/PREPARING/READY ORDER BY orderedAt ASC, id ASC
-  PG-->>M: 200 { data: KitchenItemDto[] }
+  FE->>API: GET /order-items (API-06, polling 3 giây)
+  API->>SVC: listKitchenItems(statuses)
+  SVC->>R: findKitchenItems
+  API-->>FE: 200 KitchenItemDto[] (orderedAt ASC, id ASC)
 
-  M->>API: PATCH /api/v1/order-items/:id/status { status: PREPARING|READY|REJECTED, rejectReason? }
-  API->>SVC: updateOrderItemStatus(itemId, MANAGER, body)
-  SVC->>PG: BEGIN TX + LOCK dining_sessions FOR UPDATE + LOCK order_items FOR UPDATE
-  alt Guard vi phạm (not OPEN / invalid transition / forbidden role)
-    SVC-->>M: 409 SESSION_NOT_OPEN / INVALID_STATUS_TRANSITION hoặc 403 FORBIDDEN_ROLE
-  else Hợp lệ
-    SVC->>PG: UPDATE order_items (không đổi menu_items.is_available) + COMMIT
-    SVC-->>M: 200 { data: OrderItemDto }
+  alt UC-04
+    M->>FE: Bắt đầu, Hoàn tất hoặc Báo hết kèm lý do
+  else UC-03, UC-05
+    W->>FE: Hủy món hoặc Xác nhận đã phục vụ
   end
-
-  W->>API: GET /api/v1/dining-sessions/:id (withReadSnapshot REPEATABLE READ)
-  API-->>W: 200 { data: SessionDetailDto }
-  W->>API: PATCH /api/v1/order-items/:id/status { status: SERVED | CANCELLED }
-  API->>SVC: updateOrderItemStatus(itemId, WAITER, body)
-  SVC->>PG: LOCK dining_sessions + order_items → UPDATE → COMMIT
-  SVC-->>W: 200 { data: OrderItemDto }
+  FE->>API: PATCH /order-items/:itemId/status (API-07)
+  API->>SVC: updateOrderItemStatus(itemId, role, body)
+  SVC->>R: findItemById, ngoài transaction, chỉ để biết sessionId
+  alt Không có món
+    API-->>FE: 404 ORDER_ITEM_NOT_FOUND
+  else Có món
+    SVC->>PG: BEGIN, SELECT dining_sessions FOR UPDATE (withSessionLock)
+    SVC->>R: lockItem
+    R->>PG: SELECT order_items FOR UPDATE, đọc lại trạng thái
+    alt Vi phạm guard, lấy lỗi đầu tiên
+      SVC->>PG: ROLLBACK
+      API-->>FE: 409 SESSION_NOT_OPEN → 409 INVALID_STATUS_TRANSITION → 403 FORBIDDEN_ROLE
+    else Hợp lệ
+      SVC->>R: updateItemStatus, findItemById
+      R->>PG: UPDATE order_items, không đổi menu_items.is_available
+      SVC->>PG: COMMIT
+      API-->>FE: 200 OrderItemDto
+    end
+  end
+  FE->>API: GET /dining-sessions/:sessionId (API-05, polling 3 giây)
+  API-->>FE: 200 SessionDetailDto với trạng thái món mới
 ```
 
 ### 4.3. `SD-03` — Yêu cầu hóa đơn & Thanh toán (`UC-06`, `UC-07` · `API-05, 08, 09, 10`)
@@ -210,29 +347,55 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
   autonumber
-  actor REQ as WAITER / MANAGER (M-02/D-03)
+  actor U as WAITER hoặc MANAGER
   actor M as MANAGER (D-03)
-  participant API as Express Routes + Zod
+  participant API as Express Routes
   participant SVC as BillingService
-  participant PG as PostgreSQL 16
+  participant R as Repository
+  participant PG as PostgreSQL
 
-  REQ->>API: GET /api/v1/dining-sessions/:id/bill
-  API->>PG: withReadSnapshot (REPEATABLE READ READ ONLY)
-  PG-->>REQ: 200 { data: BillDto (chỉ SERVED billable, discount=0, vat=0) }
+  U->>API: GET /dining-sessions/:sessionId/bill (API-09)
+  API->>SVC: getBill(sessionId)
+  SVC->>R: withReadSnapshot, findSessionWithTable, findItemsBySession
+  alt Không có phiên
+    API-->>U: 404 SESSION_NOT_FOUND
+  else Có phiên
+    API-->>U: 200 BillDto (chỉ SERVED billable, kể cả giá 0đ)
+  end
 
-  REQ->>API: POST /api/v1/dining-sessions/:id/bill-request
+  U->>API: POST /dining-sessions/:sessionId/bill-request (API-08)
   API->>SVC: requestBill(sessionId)
-  SVC->>PG: withSessionLock (OPEN, pending=0, served>0 kể cả 0đ) → UPDATE BILL_REQUESTED
-  PG-->>REQ: 200 { data: DiningSessionDto }
+  SVC->>PG: BEGIN, SELECT dining_sessions FOR UPDATE (withSessionLock)
+  SVC->>R: findItemsBySession
+  alt Vi phạm guard, lấy lỗi đầu tiên
+    SVC->>PG: ROLLBACK
+    API-->>U: 404 SESSION_NOT_FOUND → 409 SESSION_NOT_OPEN → 409 ITEMS_NOT_SERVED → 409 SESSION_EMPTY
+  else Hợp lệ
+    SVC->>R: updateSessionStatus(BILL_REQUESTED)
+    SVC->>PG: COMMIT
+    API-->>U: 200 DiningSessionDto
+  end
 
-  M->>API: POST /api/v1/dining-sessions/:id/payments (Idempotency-Key, method: CASH|TRANSFER)
-  API->>SVC: pay(sessionId, key, body)
-  SVC->>PG: withSessionLock → findReplay → check no Payment, BILL_REQUESTED, pending=0, served>0
-  alt Replay hợp lệ
-    PG-->>M: 201 WireResponse cũ (kể cả khi CLOSED)
-  else Thanh toán mới
-    SVC->>PG: Tính SUM(SERVED) → INSERT payments(PAID) + UPDATE session CLOSED + INSERT idempotency_keys → COMMIT
-    PG-->>M: 201 { data: { payment, session } }
+  M->>API: POST /dining-sessions/:sessionId/payments (API-10, Idempotency-Key)
+  API->>SVC: pay(sessionId, body, idempotencyKey)
+  SVC->>PG: BEGIN, SELECT dining_sessions FOR UPDATE (withSessionLock)
+  SVC->>R: findReplay → findIdempotencyRecord
+  alt Trùng key, trùng hash
+    API-->>M: 201 với body đã lưu, kể cả khi phiên CLOSED
+  else Trùng key, khác hash
+    API-->>M: 409 IDEMPOTENCY_KEY_CONFLICT
+  else Key mới
+    SVC->>R: findPaymentBySession, findItemsBySession
+    alt Vi phạm guard, lấy lỗi đầu tiên
+      SVC->>PG: ROLLBACK
+      API-->>M: 404 SESSION_NOT_FOUND → 409 PAYMENT_ALREADY_EXISTS → 409 SESSION_NOT_BILL_REQUESTED → 409 ITEMS_NOT_SERVED → 409 SESSION_EMPTY
+    else Hợp lệ
+      SVC->>SVC: calcGrandTotal, chỉ cộng dòng SERVED
+      SVC->>R: insertPayment, updateSessionStatus(CLOSED), saveReplay
+      R->>PG: INSERT payments, UPDATE dining_sessions, INSERT idempotency_keys
+      SVC->>PG: COMMIT
+      API-->>M: 201 payment và session
+    end
   end
 ```
 
@@ -241,18 +404,62 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
   autonumber
-  actor U as WAITER / MANAGER (M-02/D-03)
+  actor U as WAITER hoặc MANAGER
   participant API as Express Routes
   participant SVC as BillingService
-  participant PG as PostgreSQL 16
+  participant R as Repository
+  participant PG as PostgreSQL
 
-  U->>API: POST /api/v1/dining-sessions/:id/close-empty
+  U->>API: POST /dining-sessions/:sessionId/close-empty (API-11)
   API->>SVC: closeEmpty(sessionId)
-  SVC->>PG: withSessionLock (FOR UPDATE)
-  alt Không OPEN / còn pending / có SERVED (kể cả 0đ)
-    SVC-->>U: 409 SESSION_NOT_OPEN / ITEMS_NOT_SERVED / SESSION_NOT_EMPTY
-  else OPEN & pending=0 & served=0
-    SVC->>PG: UPDATE dining_sessions SET status=CLOSED, closed_at=now() (không tạo Payment, giữ lịch sử)
-    PG-->>U: 200 { data: DiningSessionDto }
+  SVC->>PG: BEGIN, SELECT dining_sessions FOR UPDATE (withSessionLock)
+  SVC->>R: findItemsBySession
+  alt Vi phạm guard, lấy lỗi đầu tiên
+    SVC->>PG: ROLLBACK
+    API-->>U: 404 SESSION_NOT_FOUND → 409 SESSION_NOT_OPEN → 409 ITEMS_NOT_SERVED → 409 SESSION_NOT_EMPTY
+  else OPEN, pending = 0, served = 0 (kể cả món 0đ)
+    SVC->>R: updateSessionStatus(CLOSED, closedAt)
+    SVC->>PG: COMMIT, giữ lịch sử, không tạo Payment
+    API-->>U: 200 DiningSessionDto
   end
 ```
+
+---
+
+## 5. Deployment Diagram (`TECH-06`)
+
+```mermaid
+flowchart LR
+  subgraph PHONE["Điện thoại · WAITER"]
+    B1["Trình duyệt /m/*"]
+  end
+  subgraph LAPTOP["Laptop · cùng Wi-Fi"]
+    B2["Trình duyệt /admin/* · MANAGER"]
+    VITE["Vite dev server :5173, proxy /api"]
+    API["Express API :3000"]
+    PG[("PostgreSQL 16 :5432")]
+    VITE --> API --> PG
+  end
+  B1 -->|"HTTP qua IP laptop"| VITE
+  B2 -->|"HTTP localhost"| VITE
+```
+
+---
+
+## 6. Mapping SD → Class → API → Repository
+
+| SD | UC | API | Phương thức service | Repository | Transaction |
+|---|---|---|---|---|---|
+| SD-01 | UC-01 | API-01 | `TablesService.listTables` | `findTablesWithActiveSessions` | Snapshot chỉ đọc |
+| SD-01 | UC-01 | API-02 | `TablesService.openSession` | `findTableById`, `insertDiningSession` | Một câu `INSERT`, partial unique index |
+| SD-01 | UC-02 | API-03 | `OrderingService.listMenuItems` | `findAllMenuItems` | Một câu `SELECT` |
+| SD-01 | UC-02 | API-04 | `OrderingService.createOrder` | `findMenuItemsByIds`, `sumHistoricalLineValue`, `findMaxRoundNumber`, `insertOrder`, `insertOrderItems`, `findItemsByOrder` + replay | Khóa phiên |
+| SD-01, 02, 03 | UC-01, 05, 06 | API-05 | `TablesService.getSessionDetail` | `findSessionWithTable`, `findOrdersBySession`, `findItemsBySession`, `findPaymentBySession` | Snapshot chỉ đọc |
+| SD-02 | UC-04 | API-06 | `ServiceModuleService.listKitchenItems` | `findKitchenItems` | Một câu `SELECT` |
+| SD-02 | UC-03, 04, 05 | API-07 | `ServiceModuleService.updateOrderItemStatus` | `findItemById`, `lockItem`, `updateItemStatus` | Khóa phiên rồi khóa dòng món |
+| SD-03 | UC-06 | API-08 | `BillingService.requestBill` | `findItemsBySession`, `updateSessionStatus` | Khóa phiên |
+| SD-03 | UC-06, 07 | API-09 | `BillingService.getBill` | `findSessionWithTable`, `findItemsBySession` | Snapshot chỉ đọc |
+| SD-03 | UC-07 | API-10 | `BillingService.pay` | `findPaymentBySession`, `findItemsBySession`, `insertPayment`, `updateSessionStatus` + replay | Khóa phiên |
+| SD-04 | UC-06a | API-11 | `BillingService.closeEmpty` | `findItemsBySession`, `updateSessionStatus` | Khóa phiên |
+
+"+ replay" là `findIdempotencyRecord` và `insertIdempotencyRecord`, gọi qua `shared/idempotent.ts`.

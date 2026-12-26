@@ -295,6 +295,304 @@ describe.skipIf(!HAS_DB)('Backend + PostgreSQL 16 thật', () => {
     });
   });
 
+  // ---------- W4–W5: B-01, B-03, B-04 (INT-02, INT-06, INT-12) ----------
+  type Res = { status: number; body: { data?: any; error?: { code: string; message: string } } };
+  /** Rút gọn kết quả để so theo thứ tự giữ khóa: mã lỗi nếu thất bại, ngược lại HTTP status */
+  const outcome = (r: Res) => r.body.error?.code ?? r.status;
+  const q = async (text: string, params: unknown[] = []) => (await getPool().query(text, params)).rows;
+  const count = async (tableName: string) => (await q(`select count(*)::int n from ${tableName}`))[0].n as number;
+  const setStatus = (itemId: number, status: string) => q('update order_items set status = $2::order_item_status where id = $1', [itemId, status]);
+  const pay = (sid: number, key: string, method = 'CASH') => MG.post(`/dining-sessions/${sid}/payments`, { method }, key);
+  const billRequest = (sid: number) => W.post(`/dining-sessions/${sid}/bill-request`);
+  const closeEmpty = (sid: number) => W.post(`/dining-sessions/${sid}/close-empty`);
+  /** Phiên có đúng 1 dòng Bia hơi ×2 (30.000đ) ở trạng thái cho trước (fixture, không đi qua API-07) */
+  const sessionWithItem = async (status = 'NEW', tableId = 1) => {
+    const s = await open(tableId);
+    const item = (await order(s.id, [{ menuItemId: M.BIA, quantity: 2 }])).body.data.items[0];
+    if (status !== 'NEW') await setStatus(item.id, status);
+    return { sid: s.id as number, itemId: item.id as number };
+  };
+  const billedSession = async (tableId = 1) => {
+    const x = await sessionWithItem('SERVED', tableId);
+    expect((await billRequest(x.sid)).status).toBe(200);
+    return x;
+  };
+  /** Chạy 2 request đồng thời; cặp kết quả phải thuộc các thứ tự khóa hợp lệ */
+  const race = async (a: PromiseLike<Res>, b: PromiseLike<Res>, allowed: [unknown, unknown][]) => {
+    const [ra, rb] = await Promise.all([a, b]);
+    const got: [unknown, unknown] = [outcome(ra), outcome(rb)];
+    expect(allowed).toContainEqual(got);
+    return got;
+  };
+
+  describe('B-01 · INT-02: response replay lưu đúng wire wrapper', () => {
+    it.each([
+      ['API-04', 'orders'],
+      ['API-10', 'payments'],
+    ])('%s: response_body = body HTTP { data }, status_code = 201, replay không bọc hai lần', async (_api, kind) => {
+      let send: () => PromiseLike<Res>;
+      if (kind === 'orders') {
+        const s = await open();
+        send = () => order(s.id, [{ menuItemId: M.BIA, quantity: 2 }], 'wire');
+      } else {
+        const { sid } = await billedSession();
+        send = () => pay(sid, 'wire');
+      }
+      const fresh = await send();
+      expect(fresh.status).toBe(201);
+      const rows = await q(`select status_code, response_body from idempotency_keys where idempotency_key = 'wire'`);
+      expect(rows).toEqual([{ status_code: 201, response_body: fresh.body }]);
+      const replay = await send();
+      expect([replay.status, replay.body]).toEqual([201, fresh.body]);
+      expect(await count(kind)).toBe(1);
+    });
+
+    it('API-04 replay sau khi phiên CLOSED vẫn trả 201 và body cũ', async () => {
+      const s = await open();
+      const send = () => order(s.id, [{ menuItemId: M.BIA, quantity: 1 }], 'closed-replay');
+      const fresh = await send();
+      await move(fresh.body.data.items[0].id, 'WAITER', 'CANCELLED');
+      expect((await closeEmpty(s.id)).status).toBe(200);
+      const replay = await send();
+      expect([replay.status, replay.body]).toEqual([201, fresh.body]);
+    });
+
+    it('INT-02 backward-compat: bản ghi idempotency_keys cũ lưu DTO thô vẫn replay đúng { data } không bọc đôi', async () => {
+      const s = await open();
+      const send = () => order(s.id, [{ menuItemId: M.BIA, quantity: 1 }], 'legacy-raw');
+      const fresh = await send();
+      expect(fresh.status).toBe(201);
+      // Giả lập bản ghi cũ trước INT-02 lưu DTO thô chưa có wrapper { data }
+      await q(`update idempotency_keys set response_body = $1::jsonb where idempotency_key = 'legacy-raw'`, [
+        JSON.stringify(fresh.body.data),
+      ]);
+      const replay = await send();
+      expect([replay.status, replay.body]).toEqual([201, fresh.body]);
+    });
+  });
+
+  describe('B-03 · INT-06: rollback khi DB lỗi giữa transaction', () => {
+    /** Trigger tạm ném lỗi NGAY SAU khi ghi `tableName`; luôn gỡ kể cả khi assert thất bại */
+    const failAfterWrite = async (tableName: string, event: 'INSERT' | 'UPDATE', run: () => PromiseLike<Res>) => {
+      await q(`create or replace function tv3_fault() returns trigger language plpgsql as $$ begin raise exception 'TV3_INJECTED_FAULT'; end $$`);
+      await q(`create trigger tv3_fault after ${event} on ${tableName} for each row execute function tv3_fault()`);
+      try {
+        return await run();
+      } finally {
+        await q(`drop trigger if exists tv3_fault on ${tableName}`);
+        await q('drop function if exists tv3_fault()');
+      }
+    };
+    const expectSafe500 = (r: Res) => {
+      expect([r.status, r.body]).toEqual([500, { error: { code: 'INTERNAL_ERROR', message: 'Lỗi máy chủ' } }]);
+    };
+
+    it.each(['orders', 'order_items', 'idempotency_keys'])('AC-02.21: API-04 lỗi sau khi ghi %s → không còn dữ liệu dở; retry cùng key thành công', async (tableName) => {
+      const s = await open();
+      const send = () => order(s.id, [{ menuItemId: M.BIA, quantity: 1 }, { menuItemId: M.GA, quantity: 1 }], 'fault');
+      expectSafe500(await failAfterWrite(tableName, 'INSERT', send));
+      expect([await count('orders'), await count('order_items'), await count('idempotency_keys')]).toEqual([0, 0, 0]);
+      const retry = await send();
+      expect([retry.status, retry.body.data.roundNumber]).toEqual([201, 1]);
+      expect([await count('orders'), await count('order_items'), await count('idempotency_keys')]).toEqual([1, 2, 1]);
+    });
+
+    it.each([
+      ['payments', 'INSERT'],
+      ['dining_sessions', 'UPDATE'],
+      ['idempotency_keys', 'INSERT'],
+    ] as const)('AC-06.15: API-10 lỗi sau khi ghi %s → giữ BILL_REQUESTED, không Payment; retry cùng key thành công', async (tableName, event) => {
+      const { sid } = await billedSession();
+      expectSafe500(await failAfterWrite(tableName, event, () => pay(sid, 'fault')));
+      expect(await count('payments')).toBe(0);
+      expect(await q('select status, closed_at from dining_sessions where id = $1', [sid])).toEqual([{ status: 'BILL_REQUESTED', closed_at: null }]);
+      expect(await q(`select 1 from idempotency_keys where idempotency_key = 'fault'`)).toEqual([]);
+      expect((await pay(sid, 'fault')).status).toBe(201);
+      expect(await count('payments')).toBe(1);
+    });
+
+    it('AC-03.12: API-07 lỗi khi ghi → status, rejectReason, updatedAt giữ nguyên', async () => {
+      const { itemId } = await sessionWithItem();
+      const read = () => q('select status, reject_reason, updated_at from order_items where id = $1', [itemId]);
+      const before = await read();
+      expectSafe500(await failAfterWrite('order_items', 'UPDATE', () => move(itemId, 'MANAGER', 'REJECTED', 'Hết bia')));
+      expect(await read()).toEqual(before);
+    });
+  });
+
+  describe('B-03 · API-10: fixture phòng vệ và 404', () => {
+    it.each([
+      ['AC-06.17', 'READY', 'ITEMS_NOT_SERVED'],
+      ['AC-06.18', 'CANCELLED', 'SESSION_EMPTY'],
+    ])('%s: BILL_REQUESTED bất thường với dòng %s → 409 %s, không ghi gì', async (_ac, itemStatus, code) => {
+      const { sid } = await sessionWithItem(itemStatus);
+      await q(`update dining_sessions set status = 'BILL_REQUESTED' where id = $1`, [sid]);
+      const r = await pay(sid, 'guard');
+      expect([r.status, r.body.error.code]).toEqual([409, code]);
+      expect(await count('payments')).toBe(0);
+      expect(await q('select status from dining_sessions where id = $1', [sid])).toEqual([{ status: 'BILL_REQUESTED' }]);
+      expect(await q(`select 1 from idempotency_keys where idempotency_key = 'guard'`)).toEqual([]);
+    });
+
+    it('AC-06.19: phiên không tồn tại → 404, không lưu replay', async () => {
+      const r = await pay(999999, 'no-session');
+      expect([r.status, r.body.error.code]).toEqual([404, 'SESSION_NOT_FOUND']);
+      expect([await count('payments'), await count('idempotency_keys')]).toEqual([0, 0]);
+    });
+  });
+
+  describe('B-04 · Race liên module: kết quả theo thứ tự giữ khóa phiên', () => {
+    it('AC-03.11: hai lần NEW→PREPARING → 1×200, 1×409', async () => {
+      const { itemId } = await sessionWithItem();
+      await race(move(itemId, 'MANAGER', 'PREPARING'), move(itemId, 'MANAGER', 'PREPARING'), [
+        [200, 'INVALID_STATUS_TRANSITION'], ['INVALID_STATUS_TRANSITION', 200],
+      ]);
+    });
+
+    it('AC-03.11: PREPARING→READY vs PREPARING→REJECTED → 1×200, 1×409', async () => {
+      const { itemId } = await sessionWithItem('PREPARING');
+      await race(move(itemId, 'MANAGER', 'READY'), move(itemId, 'MANAGER', 'REJECTED', 'Hết'), [
+        [200, 'INVALID_STATUS_TRANSITION'], ['INVALID_STATUS_TRANSITION', 200],
+      ]);
+    });
+
+    it('AC-03.11: NEW→PREPARING vs NEW→REJECTED có thể cả hai 200; trạng thái cuối luôn REJECTED', async () => {
+      const { itemId } = await sessionWithItem();
+      await race(move(itemId, 'MANAGER', 'PREPARING'), move(itemId, 'MANAGER', 'REJECTED', 'Hết'), [
+        [200, 200], ['INVALID_STATUS_TRANSITION', 200],
+      ]);
+      expect(await q('select status from order_items where id = $1', [itemId])).toEqual([{ status: 'REJECTED' }]);
+    });
+
+    it('AC-02.17: API-04 vs API-11 trên phiên chưa gọi món', async () => {
+      const s = await open();
+      await race(order(s.id, [{ menuItemId: M.BIA, quantity: 1 }]), closeEmpty(s.id), [
+        [201, 'ITEMS_NOT_SERVED'], ['SESSION_NOT_OPEN', 200],
+      ]);
+    });
+
+    it('AC-04.07a: API-07 (READY→SERVED cuối) vs API-08', async () => {
+      const { sid, itemId } = await sessionWithItem('READY');
+      await race(move(itemId, 'WAITER', 'SERVED'), billRequest(sid), [[200, 200], [200, 'ITEMS_NOT_SERVED']]);
+    });
+
+    it('AC-04.07b: API-07 (→REJECTED cuối) vs API-11', async () => {
+      const { sid, itemId } = await sessionWithItem();
+      await race(move(itemId, 'MANAGER', 'REJECTED', 'Hết'), closeEmpty(sid), [[200, 200], [200, 'ITEMS_NOT_SERVED']]);
+    });
+
+    it('AC-04.07c: API-07 vs API-10 trên phiên OPEN → API-10 luôn 409 SESSION_NOT_BILL_REQUESTED', async () => {
+      const { sid, itemId } = await sessionWithItem('READY');
+      await race(move(itemId, 'WAITER', 'SERVED'), pay(sid, 'race-open'), [[200, 'SESSION_NOT_BILL_REQUESTED']]);
+      expect(await count('payments')).toBe(0);
+    });
+
+    it('AC-04.07c: API-07 vs API-10 khi phiên đã BILL_REQUESTED → API-07 luôn 409 SESSION_NOT_OPEN', async () => {
+      const { sid, itemId } = await billedSession();
+      await race(move(itemId, 'WAITER', 'SERVED'), pay(sid, 'race-billed'), [['SESSION_NOT_OPEN', 201]]);
+      expect(await count('payments')).toBe(1);
+
+      // Fixture phòng vệ: BILL_REQUESTED nhưng còn dòng chờ → API-10 chặn, API-07 không gỡ được
+      const odd = await sessionWithItem('READY', 2);
+      await q(`update dining_sessions set status = 'BILL_REQUESTED' where id = $1`, [odd.sid]);
+      await race(move(odd.itemId, 'WAITER', 'SERVED'), pay(odd.sid, 'race-odd'), [['SESSION_NOT_OPEN', 'ITEMS_NOT_SERVED']]);
+      expect(await count('payments')).toBe(1);
+      expect(await q('select status from order_items where id = $1', [odd.itemId])).toEqual([{ status: 'READY' }]);
+    });
+
+    it('AC-06.10: hai API-08 đồng thời → 1×200, 1×409', async () => {
+      const { sid } = await sessionWithItem('SERVED');
+      await race(billRequest(sid), billRequest(sid), [[200, 'SESSION_NOT_OPEN'], ['SESSION_NOT_OPEN', 200]]);
+    });
+
+    it('AC-06.14: API-08 vs API-10', async () => {
+      const { sid } = await sessionWithItem('SERVED');
+      const [, paid] = await race(billRequest(sid), pay(sid, 'race'), [[200, 201], [200, 'SESSION_NOT_BILL_REQUESTED']]);
+      expect(await count('payments')).toBe(paid === 201 ? 1 : 0);
+    });
+
+    it('AC-06.16: API-08 vs API-11 khi có món SERVED và khi phiên rỗng', async () => {
+      const { sid } = await sessionWithItem('SERVED');
+      await race(billRequest(sid), closeEmpty(sid), [[200, 'SESSION_NOT_OPEN'], [200, 'SESSION_NOT_EMPTY']]);
+      const empty = await open(2);
+      await race(billRequest(empty.id), closeEmpty(empty.id), [['SESSION_EMPTY', 200], ['SESSION_NOT_OPEN', 200]]);
+    });
+
+    it('AC-06.16c: API-10 vs API-11 — BILL_REQUESTED, OPEN có món SERVED, OPEN rỗng', async () => {
+      const { sid } = await billedSession();
+      await race(pay(sid, 'race-c1'), closeEmpty(sid), [[201, 'SESSION_NOT_OPEN']]);
+      expect(await count('payments')).toBe(1);
+
+      const served = await sessionWithItem('SERVED', 2);
+      await race(pay(served.sid, 'race-c2'), closeEmpty(served.sid), [['SESSION_NOT_BILL_REQUESTED', 'SESSION_NOT_EMPTY']]);
+
+      const empty = await open(3);
+      await race(pay(empty.id, 'race-c3'), closeEmpty(empty.id), [['SESSION_NOT_BILL_REQUESTED', 200]]);
+      expect(await q('select id, status from dining_sessions order by id')).toEqual([
+        { id: sid, status: 'CLOSED' },
+        { id: served.sid, status: 'OPEN' },
+        { id: empty.id, status: 'CLOSED' },
+      ]);
+      expect(await count('payments')).toBe(1);
+      expect(await count(`idempotency_keys where route like '%payments'`)).toBe(1);
+    });
+  });
+
+  describe('B-04 · INT-12: API đọc nhiều truy vấn chỉ thấy một phiên bản dữ liệu', () => {
+    /**
+     * Giữ khóa `lockedTable` để API đọc dừng giữa chừng (sau truy vấn phiên), commit thay đổi rồi thả khóa.
+     * Nếu các truy vấn không chung snapshot, response sẽ trộn phiên cũ với dữ liệu con mới.
+     */
+    const readDuringWrite = async (path: string, lockedTable: string, write: (run: (t: string, p?: unknown[]) => Promise<unknown>) => Promise<void>) => {
+      const client = await getPool().connect();
+      try {
+        await client.query('begin');
+        await client.query(`lock table ${lockedTable} in access exclusive mode`);
+        const reading = MG.get(path).then((r) => r);
+        await expect
+          .poll(() => q(`select 1 from pg_locks where relation = $1::regclass and not granted`, [lockedTable]), { timeout: 5000 })
+          .not.toEqual([]);
+        await write((t, p) => client.query(t, p));
+        await client.query('commit');
+        const res = await reading;
+        expect(res.status).toBe(200);
+        return res.body.data;
+      } catch (e) {
+        await client.query('rollback');
+        throw e;
+      } finally {
+        client.release();
+      }
+    };
+
+    it('API-05: không trả phiên BILL_REQUESTED kèm Payment đã PAID', async () => {
+      const { sid } = await billedSession();
+      const d = await readDuringWrite(`/dining-sessions/${sid}`, 'payments', async (run) => {
+        await run(`insert into payments (session_id, total_amount, method) values ($1, 30000, 'CASH')`, [sid]);
+        await run(`update dining_sessions set status = 'CLOSED', closed_at = now() where id = $1`, [sid]);
+      });
+      expect([d.status, d.payment]).toEqual(['BILL_REQUESTED', null]);
+    });
+
+    it('API-09: trạng thái phiên và dòng món thuộc cùng một phiên bản', async () => {
+      const { sid, itemId } = await sessionWithItem('READY');
+      const d = await readDuringWrite(`/dining-sessions/${sid}/bill`, 'order_items', async (run) => {
+        await run(`update order_items set status = 'SERVED' where id = $1`, [itemId]);
+        await run(`update dining_sessions set status = 'BILL_REQUESTED' where id = $1`, [sid]);
+      });
+      expect([d.sessionStatus, d.blockingItemCount, d.grandTotal]).toEqual(['OPEN', 1, 0]);
+    });
+
+    it('API-01: trạng thái bàn và số món chờ thuộc cùng một phiên bản', async () => {
+      const { sid, itemId } = await sessionWithItem('READY');
+      const tablesDto = await readDuringWrite('/tables', 'order_items', async (run) => {
+        await run(`update order_items set status = 'SERVED' where id = $1`, [itemId]);
+        await run(`update dining_sessions set status = 'BILL_REQUESTED' where id = $1`, [sid]);
+      });
+      expect(tablesDto[0]).toMatchObject({ displayStatus: 'OCCUPIED', activeSession: { pendingItemCount: 1, readyItemCount: 1 } });
+    });
+  });
+
   it('C10: endpoint không tồn tại → 404 ENDPOINT_NOT_FOUND', async () => {
     const r = await W.get('/khong-co');
     expect([r.status, r.body.error.code]).toEqual([404, 'ENDPOINT_NOT_FOUND']);

@@ -49,6 +49,6 @@ export async function createDbServices(): Promise<Services> {
     ...createTablesService(db),
     ...createOrderingService(db),
     ...createServiceModuleService(db),
-    ...createBillingService(db),
+    ...createBillingService(),
   };
 }

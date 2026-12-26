@@ -18,6 +18,7 @@ import {
   requireRole,
   wrapAsync,
 } from '../../shared/http.js';
+import type { WireResponse } from '../../shared/idempotent.js';
 
 export const CreatePaymentSchema = z.object({
   method: z.enum(PAYMENT_METHODS),
@@ -42,7 +43,7 @@ export interface BillingService {
     sessionId: number,
     body: CreatePaymentRequest,
     idempotencyKey: string,
-  ): Promise<{ payment: PaymentDto; session: DiningSessionDto }>;
+  ): Promise<WireResponse<{ payment: PaymentDto; session: DiningSessionDto }>>;
 
   /**
    * API-11: đóng phiên không thanh toán (WAITER hoặc MANAGER).
@@ -82,7 +83,7 @@ export function billingRouter(svc: BillingService): Router {
       const sessionId = parseIdParam(req, 'sessionId');
       const body = parseBody(CreatePaymentSchema, req);
       const out = await svc.pay(sessionId, body, req.idempotencyKey!);
-      res.status(201).json({ data: out });
+      res.status(out.statusCode).json(out.body);
     }),
   );
 

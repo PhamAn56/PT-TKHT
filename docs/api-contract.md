@@ -11,13 +11,14 @@
 | Hạng mục | Trạng thái |
 |---|---|
 | Schema PostgreSQL + Drizzle, migration `backend/drizzle/0000_*.sql`, seed demo, fixture QA, `db:verify` (25 ca constraint) | **Đã làm**, đã chạy trên PostgreSQL thật |
-| Tầng route Express: đọc/kiểm tra `X-Role`, kiểm quyền endpoint, `Idempotency-Key` (thiếu/blank/>128), validate Zod, parse ID, chuẩn hóa lỗi `{ error }` | **Đã có trong scaffold** (`backend/src/shared/http.ts`, `modules/*/routes.ts`) |
-| Service nghiệp vụ thật của 11 API (truy vấn DB, guard, transaction, idempotency replay) | **Chưa làm.** `backend/src/server.ts` đang dùng `notImplementedServices` nên mọi endpoint vượt qua bước kiểm tra header/validate sẽ trả `501 NOT_IMPLEMENTED` |
-| Helper `withSessionLock` (`SELECT ... FOR UPDATE` trên `dining_sessions`) | Đã có, **chưa được service nào dùng** |
+| Tầng route Express: đọc/kiểm tra `X-Role`, kiểm quyền endpoint, `Idempotency-Key` (thiếu/blank/>128), validate Zod, parse ID, chuẩn hóa lỗi `{ error }` | **Đã làm** (`backend/src/shared/http.ts`, `modules/*/routes.ts`) |
+| Service nghiệp vụ thật của 11 API (truy vấn DB, guard, transaction, idempotency replay) | **Đã làm** (`modules/*/service.ts`). `backend/src/server.ts` dùng `createDbServices()` khi có `DATABASE_URL`; chỉ khi thiếu biến này mới trả `501 NOT_IMPLEMENTED` |
+| Helper `withSessionLock` (`SELECT ... FOR UPDATE` trên `dining_sessions`) | **Đã dùng** ở API-04, 07, 08, 10, 11 |
+| Helper `withReadSnapshot` (`REPEATABLE READ`, `READ ONLY`) | **Đã dùng** ở API-01, 05, 09 (`INT-12`) |
 
 > Có schema và tài liệu này **không** có nghĩa backend đã hoàn tất. `501 NOT_IMPLEMENTED` chỉ được phép tồn tại ở scaffold, không được còn ở backend đã nghiệm thu (CONTRACT.md §12).
 
-**Lỗi hạ tầng ngoài Error Catalog (`NOT_FOUND`, `INTERNAL_ERROR`):** `backend/src/app.ts` / `http.ts` đang trả `404 NOT_FOUND` (path không tồn tại) và `500 INTERNAL_ERROR` (lỗi không mong đợi). Theo chỉ đạo Leader: tạm giữ hành vi runtime của framework, **không** dùng thay cho mã lỗi nghiệp vụ; chưa tự sửa `CONTRACT.md` hay `contract.ts` trong PR này (sẽ thống nhất qua Change Control cùng TV3/TV1).
+**Lỗi hạ tầng (`CR-06`, CONTRACT.md §12):** path không tồn tại → `404 ENDPOINT_NOT_FOUND`; lỗi không mong đợi → `500 INTERNAL_ERROR`; PostgreSQL không sẵn sàng → `503 SERVICE_UNAVAILABLE`. Không dùng các mã này thay cho mã lỗi nghiệp vụ.
 
 ---
 
@@ -321,6 +322,7 @@ Mọi cặp khác (kể cả tự chuyển sang chính nó) → `409 INVALID_STA
 
 - **Không lưu** response lỗi (`4xx/5xx`) làm kết quả replay.
 - **Lưu nguyên tử** cùng nghiệp vụ trong bảng `idempotency_keys` (`UNIQUE (route, session_id, idempotency_key)`).
+- **Nội dung lưu (`INT-02`):** `response_body` là đúng body HTTP `{ "data": ... }`, `status_code = 201`; replay trả thẳng hai giá trị này, route không bọc `{ data }` lần nữa.
 - **Đồng thời:** serialize bằng lock phiên và kiểm tra lại key **sau lock**. Nếu vẫn gặp `23505` trên `idempotency_keys_scope_unique` thì rollback, đọc lại bản ghi rồi replay hoặc trả `IDEMPOTENCY_KEY_CONFLICT`, không trả lỗi ngẫu nhiên.
 - **Frontend:** sinh UUID cho mỗi ý định, giữ nguyên key + payload khi retry timeout, chỉ tạo key mới khi bắt đầu ý định mới hoặc đã xác định lần trước không ghi được.
 

@@ -27,6 +27,9 @@ npm run db:seed
 # 5. Nạp fixture QA reset được cho TV5 (9 kịch bản, in bảng sessionId) — XÓA dữ liệu cũ
 npm run db:seed:qa
 
+# 5b. Xác minh 9 fixture QA01..QA09 NGAY SAU db:seed:qa (trước khi chạy db:seed demo)
+npm run db:verify:qa
+
 # 6. Kiểm tra constraint bằng dữ liệu sai (25 ca, mỗi ca ROLLBACK, không phá dữ liệu)
 npm run db:verify
 ```
