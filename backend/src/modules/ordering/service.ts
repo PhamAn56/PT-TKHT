@@ -41,7 +41,7 @@ export function createOrderingService(db: AppDatabase): OrderingService {
     },
 
     // API-04
-    async createOrder(sessionId, body, key): Promise<OrderDto> {
+    async createOrder(sessionId, body, key) {
       const scope = idempotencyScope(IDEMPOTENT_ROUTES.createOrder, sessionId, key, body);
       return withSessionLock(sessionId, async (tx, session) => {
         const replay = await findReplay<OrderDto>(tx, scope);
@@ -86,8 +86,7 @@ export function createOrderingService(db: AppDatabase): OrderingService {
           note: order.note ?? null,
           items: items.map(toOrderItemDto),
         };
-        await saveReplay(tx, scope, dto);
-        return dto;
+        return saveReplay(tx, scope, dto);
       });
     },
   };

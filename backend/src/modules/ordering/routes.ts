@@ -13,6 +13,7 @@ import {
   requireRole,
   wrapAsync,
 } from '../../shared/http.js';
+import type { WireResponse } from '../../shared/idempotent.js';
 
 const optNote = z.string().trim().max(200).optional();
 
@@ -39,7 +40,7 @@ export interface OrderingService {
    * - Kiểm phiên OPEN, menuItem tồn tại & isAvailable, chống tràn INT32 tổng giá trị gốc
    * - Cấp roundNumber tuần tự, snapshot unit_price_snapshot, lưu Order + OrderItems + replay nguyên tử
    */
-  createOrder(sessionId: number, body: CreateOrderRequest, idempotencyKey: string): Promise<OrderDto>;
+  createOrder(sessionId: number, body: CreateOrderRequest, idempotencyKey: string): Promise<WireResponse<OrderDto>>;
 }
 
 export function orderingRouter(svc: OrderingService): Router {
@@ -57,7 +58,7 @@ export function orderingRouter(svc: OrderingService): Router {
       const sessionId = parseIdParam(req, 'sessionId');
       const body = parseBody(CreateOrderSchema, req);
       const out = await svc.createOrder(sessionId, body, req.idempotencyKey!);
-      res.status(201).json({ data: out });
+      res.status(out.statusCode).json(out.body);
     }),
   );
 
