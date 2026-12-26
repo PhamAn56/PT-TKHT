@@ -7,7 +7,8 @@
  *    trên màn hình đã thay đổi. Chỉ sinh key mới khi ý định trước đã thành công hoặc bị từ chối chắc chắn (4xx).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, newIdempotencyKey } from './http';
+import { getCurrentRole } from './session';
+import { API_BASE, ApiError, newIdempotencyKey } from './http';
 
 export const POLL_INTERVAL_MS = 3000;
 
@@ -21,7 +22,7 @@ export function usePolling<T>(fetcher: (signal: AbortSignal) => Promise<T>, deps
   const [loading, setLoading] = useState(true);
   const fetcherRef = useRef(fetcher);
   fetcherRef.current = fetcher;
-  const tickRef = useRef<() => void>(() => {});
+  const tickRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -77,64 +78,86 @@ export function usePolling<T>(fetcher: (signal: AbortSignal) => Promise<T>, deps
   }, deps);
 
   /** Gọi sau mutation để cập nhật ngay; an toàn khi gọi dồn dập (chỉ lượt cuối có hiệu lực). */
-  const refresh = useCallback((): void => {
-    tickRef.current();
-  }, []);
+  const refresh = useCallback(() => tickRef.current(), []);
   return { data, error, loading, refresh };
 }
 
-interface Intent<P> {
-  key: string;
-  payload: P;
+const memory = new Map<string, string>();
+export function saveDraft(key: string, value: unknown) {
+  const json = JSON.stringify(value);
+  if (value === null) memory.delete(key);
+  else memory.set(key, json);
+  try {
+    if (value === null) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, json);
+  } catch {
+    /* Private browsing */
+  }
+}
+export function loadDraft<T>(key: string): T | null {
+  try {
+    return JSON.parse(memory.get(key) ?? sessionStorage.getItem(key) ?? 'null');
+  } catch {
+    return null;
+  }
 }
 
-/**
- * Gửi ghi có Idempotency-Key (API-04, API-10).
- *   const submit = useIdempotentAction((key, payload: CreateOrderRequest) => api.createOrder(id, payload, key));
- *   await submit.run(payloadHienTai);
- * Nếu lần trước chưa rõ kết quả, `run()` gửi lại `unresolved.payload` (bỏ qua payload mới truyền vào),
- * để UI hiển thị "Thử lại" và khóa chỉnh sửa. `discard()` bỏ ý định cũ khi người dùng đã kiểm tra lại
- * (vd. refresh thấy Order đã được tạo).
- */
-export function useIdempotentAction<P, R>(send: (idempotencyKey: string, payload: P) => Promise<R>) {
-  const unresolvedRef = useRef<Intent<P> | null>(null);
-  // Ref (không phải state) để chặn bấm đúp trong cùng 1 lần render
-  const inFlightRef = useRef(false);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<ApiError | null>(null);
-  const [unresolved, setUnresolved] = useState<Intent<P> | null>(null);
+export function actionScope(endpoint: string, sessionId: number) {
+  return JSON.stringify([API_BASE, getCurrentRole(), endpoint, sessionId]);
+}
 
-  const setIntent = (i: Intent<P> | null) => {
-    unresolvedRef.current = i;
-    setUnresolved(i);
-  };
+type Intent<P> = { key: string; payload: P };
+const sending = new Set<string>();
 
-  const run = useCallback(
-    async (payload: P): Promise<R | undefined> => {
-      if (inFlightRef.current) return undefined;
-      inFlightRef.current = true;
-      // Ý định chưa rõ kết quả được ưu tiên; ý định mới chụp payload tại thời điểm bấm (structuredClone)
-      const intent: Intent<P> = unresolvedRef.current ?? { key: newIdempotencyKey(), payload: structuredClone(payload) };
-      setPending(true);
-      setError(null);
-      try {
-        const r = await send(intent.key, intent.payload);
-        setIntent(null); // thành công (kể cả replay 201) → lần sau là ý định mới
-        return r;
-      } catch (e) {
-        const err = toApiError(e);
-        setError(err);
-        // Chưa rõ đã ghi chưa → GIỮ key + payload; bị từ chối chắc chắn (4xx nghiệp vụ) → bỏ để lần sau sinh key mới
-        setIntent(err.outcomeUnknown ? intent : null);
-        return undefined;
-      } finally {
-        inFlightRef.current = false;
-        setPending(false);
-      }
-    },
-    [send],
-  );
+export function useIdempotentAction<P, R>(scope: string, send: (key: string, payload: P) => Promise<R>) {
+  const slot = 'bh.intent.' + scope;
+  const [state, setState] = useState<{
+    slot: string;
+    unresolved: Intent<P> | null;
+    error: ApiError | null;
+  }>(() => ({ slot, unresolved: loadDraft(slot), error: null }));
+  const current = state.slot === slot ? state : { slot, unresolved: loadDraft<Intent<P>>(slot), error: null };
+  if (state.slot !== slot) setState(current);
 
-  const discard = useCallback(() => setIntent(null), []);
-  return { run, pending, error, unresolved, discard };
+  // Khi quay lại màn hình lúc request cũ đang chạy, nhận kết quả theo đúng scope.
+  useEffect(() => {
+    const refresh = () => setState(previous => ({
+      ...previous,
+      unresolved: loadDraft<Intent<P>>(slot),
+    }));
+    const event = 'bh.intent.changed.' + slot;
+    window.addEventListener(event, refresh);
+    return () => window.removeEventListener(event, refresh);
+  }, [slot]);
+
+  function store(unresolved: Intent<P> | null, error: ApiError | null = null) {
+    saveDraft(slot, unresolved);
+    setState(previous => previous.slot === slot ? { slot, unresolved, error } : previous);
+  }
+
+  async function run(payload: P): Promise<R | undefined> {
+    if (sending.has(slot)) return;
+    const prior = loadDraft<Intent<P>>(slot);
+    const intent = prior ?? { key: newIdempotencyKey(), payload: structuredClone(payload) };
+    sending.add(slot);
+    store(intent);
+    try {
+      const result = await send(intent.key, structuredClone(intent.payload));
+      store(null);
+      return result;
+    } catch (e) {
+      const error = toApiError(e);
+      const rejected = !prior && error.category === 'BUSINESS' && error.status >= 400 && error.status < 500;
+      store(rejected ? null : intent, error);
+    } finally {
+      sending.delete(slot);
+      window.dispatchEvent(new Event('bh.intent.changed.' + slot));
+    }
+  }
+
+  function discardConfirmed() {
+    if (!sending.has(slot)) store(null);
+  }
+
+  return { run, pending: sending.has(slot), error: current.error, unresolved: current.unresolved, discardConfirmed };
 }
