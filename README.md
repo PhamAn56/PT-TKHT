@@ -42,15 +42,15 @@ Một ứng dụng Frontend duy nhất chứa 6 màn hình nghiệp vụ chính 
 
 ---
 
-## 4. Trạng thái triển khai hiện tại (đối chiếu `main` `7d2a2cf`)
+## 4. Trạng thái triển khai hiện tại (đối chiếu `main` `f5eaf23` — `RELEASE CANDIDATE`)
 
 | Thành phần | Trạng thái | Chi tiết |
 |---|---|---|
-| Hợp đồng hệ thống & DTO dùng chung FE/BE | **Đã có & đã kiểm chứng** | `CONTRACT.md` (`v2.1` + `CR-01..06`), `frontend/src/shared/{contract,dto}.ts`, `backend/src/shared/{contract,dto}.ts`, kiểm đồng bộ bằng `node scripts/check-contract.mjs` |
-| Frontend 6 màn hình + API client + Polling 3s | **Đang tích hợp UI cuối (G3)** | Đã có bản nền trên `main` và bản UI nâng cấp trên `feature/TV2-ui-4uc` (`771b48c`, chờ đồng bộ 5 file giao nhau & mở PR UI) |
-| Mock Server in-memory & bộ test hợp đồng | **Mock / Đã kiểm chứng** | Đã đồng bộ các guard thanh toán, đóng không Payment, món 0 đồng, idempotency conflict; chỉ dùng cho phát triển UI và test đơn luồng (không thay thế BE/DB thật cho demo 2 thiết bị) |
-| Backend Business Services + Repository + PostgreSQL 16 (Drizzle ORM) | **Đã tích hợp trên `main`** | PR #7 và PR #10 đã hợp nhất schema/migration/seed (`QA01–QA09`), 25 DB constraints và `createDbServices()` cho cả 4 module khi cấu hình `DATABASE_URL` (`notImplementedServices` `501` chỉ còn là fallback khi thiếu `DATABASE_URL`). Đang bổ sung các ca rollback/concurrency `INT-06`, wire wrapper `INT-02` và read consistency `INT-12` |
-| Nghiệm thu cuốn chiếu `M1–M4` & E2E 2 thiết bị Wi-Fi | **Chưa Done (`Not Run`)** | Chờ hợp nhất PR UI (`feature/TV2-ui-4uc`), hoàn thiện QA/RTM (`INT-05`) và chạy E2E thật 2 thiết bị trên cùng Wi-Fi theo [W4_Implementation_Baseline_v1.md](./docs/W4_Implementation_Baseline_v1.md) |
+| Hợp đồng hệ thống & DTO dùng chung FE/BE | **Đã hoàn tất & khóa CI** | `CONTRACT.md` (`v2.1` + `CR-01..06`), `frontend/src/shared/{contract,dto}.ts`, `backend/src/shared/{contract,dto}.ts`, kiểm đồng bộ từng byte bằng `node scripts/check-contract.mjs` |
+| Frontend 6 màn hình + API client + Polling 3s | **Đã tích hợp trên `main` (PR #13)** | Đủ 6 màn hình Mobile/Desktop, cơ chế giữ `Idempotency-Key` & đối soát tươi `discardConfirmed()`, **49/49 tests PASS**, production build (`VITE_USE_MOCK=false`) PASS |
+| Backend Business Services + Repository + PostgreSQL 16 | **Đã tích hợp trên `main` (PR #14)** | Đủ 11 API (`/api/v1`), `withSessionLock`, `withReadSnapshot`, idempotency replay tương thích ngược, 25 DB constraints, 9/9 QA fixtures (`db:verify:qa`), **83/83 tests PASS** (0 skip) |
+| Mô hình UML v2, ERD vật lý & QA/RTM | **Đã tích hợp trên `main` (PR #11, #15)** | [UML_Software_Design_v2.md](./docs/design/UML_Software_Design_v2.md), [ERD_Data_Dictionary_v2.md](./docs/design/ERD_Data_Dictionary_v2.md), [TV5-02..05](./TV5-02_Ma_tran_truy_vet_W4.md) |
+| Nghiệm thu E2E & Demo 2 thiết bị Wi-Fi | **`RELEASE CANDIDATE` (chờ `INT-10`)** | Đã **PASS Playwright 2-context UI E2E** trên BE + PG16 thật ([FINAL_ACCEPTANCE_REPORT.md](./docs/acceptance/FINAL_ACCEPTANCE_REPORT.md)); còn bước đo ≥10 mẫu độ trễ trên 2 thiết bị vật lý qua Wi-Fi trước khi gắn tag `v1.0.0-final` |
 
 ---
 
@@ -150,11 +150,60 @@ PT-TKHT/
 
 ---
 
-## 7. Cài đặt & Chạy cục bộ
+## 7. Cài đặt & Chạy Demo 2 thiết bị trên cùng Wi-Fi (Laptop + Điện thoại)
 
-Yêu cầu: **Node.js ≥ 20** (CI dùng Node 22), **npm** và **PostgreSQL 16** (khi chạy Backend thật).
+Yêu cầu: **Node.js ≥ 20** (khuyến nghị Node 22), **npm** và **PostgreSQL 16**.
 
-### Chạy Frontend ở chế độ Mock (không cần Backend/DB)
+### Bước 1 — Chuẩn bị PostgreSQL 16 & Backend trên Laptop
+
+```bash
+cd backend
+npm ci
+cp .env.example .env
+# Sửa DATABASE_URL trong backend/.env trỏ tới PostgreSQL 16 cục bộ (KHÔNG commit .env)
+
+npm run db:migrate
+
+# Chọn 1 trong 2 bộ dữ liệu:
+# - Chạy Demo thường (B01..B06):
+npm run db:seed && npm run db:verify
+# - Hoặc chạy Nghiệm thu QA (QA01..QA09, sessionId 1..8):
+npm run db:seed:qa && npm run db:verify:qa
+
+npm run dev
+```
+
+Backend mặc định lắng nghe tại `http://0.0.0.0:3000/api/v1` (health check: `GET http://localhost:3000/health`).
+
+### Bước 2 — Chạy Frontend trên Laptop (kết nối Backend thật qua Vite Proxy)
+
+Mở terminal thứ 2 tại thư mục gốc:
+
+```bash
+cd frontend
+npm ci
+cp .env.example .env
+# Đảm bảo frontend/.env giữ đúng 2 dòng sau (KHÔNG trỏ thẳng sang :3000 để tránh lỗi CORS):
+#   VITE_API_BASE_URL=/api/v1
+#   VITE_USE_MOCK=false
+
+npm run dev
+```
+
+Vite dev server lắng nghe `0.0.0.0:5173` (`--host`) và tự động proxy mọi request `/api/*` sang `http://localhost:3000` (`frontend/vite.config.ts`).
+
+### Bước 3 — Mở 2 thiết bị trên cùng mạng Wi-Fi
+
+1. **Lấy địa chỉ IP LAN của Laptop:**
+   - Windows: `ipconfig` → tìm `IPv4 Address` của Wi-Fi (ví dụ `192.168.1.15`).
+   - macOS: `ipconfig getifaddr en0`.
+   - Linux: `hostname -I`.
+   - *(Nếu điện thoại không vào được, cho phép cổng TCP `5173` qua tường lửa trên Laptop.)*
+2. **Trên Laptop (`MANAGER`):** Mở `http://localhost:5173` → chọn tài khoản **Quản lý (`MANAGER`)**.
+3. **Trên Điện thoại (`WAITER`, cùng Wi-Fi):** Mở `http://<IP-LAN-laptop>:5173` → chọn tài khoản **Chạy bàn (`WAITER`)**.
+4. Thực hiện kịch bản demo theo [TV5-05_Kich_ban_demo_nghiem_thu.md](./TV5-05_Kich_ban_demo_nghiem_thu.md) và ghi log độ trễ theo [docs/acceptance/FINAL_ACCEPTANCE_REPORT.md](./docs/acceptance/FINAL_ACCEPTANCE_REPORT.md).
+
+### Chạy nhanh Frontend ở chế độ Mock (chỉ dùng phát triển UI, không dùng nghiệm thu)
 
 ```bash
 cd frontend
@@ -162,33 +211,18 @@ npm ci
 npm run dev:mock
 ```
 
-Mở trình duyệt tại `http://localhost:5173`. Chọn tài khoản demo (`Chạy bàn Minh` / `Quản lý Hùng`) để kiểm thử giao diện.
-
-### Chạy Backend (kết nối PostgreSQL 16 thật)
-
-```bash
-cd backend
-npm ci
-# Cấu hình DATABASE_URL trong backend/.env (không commit .env)
-npm run db:migrate
-npm run db:seed
-npm run dev
-```
-
-Mặc định lắng nghe tại `http://0.0.0.0:3000/api/v1` (health check: `GET /health`). Khi có `DATABASE_URL`, Backend tự động kích hoạt `createDbServices()` cho cả 4 module; nếu thiếu `DATABASE_URL`, server rơi về scaffold `501 NOT_IMPLEMENTED` (không dùng cho nghiệm thu).
-
 ---
 
 ## 8. Cấu hình môi trường
 
 - `frontend/.env.example`:
-  - `VITE_API_BASE_URL`: URL gốc của Backend (ví dụ `http://192.168.1.10:3000` khi chạy 2 thiết bị cùng Wi-Fi).
-  - `VITE_USE_MOCK`: `true` để chạy Mock Server trong trình duyệt, `false` để gọi Backend thật.
+  - `VITE_API_BASE_URL=/api/v1` — giữ đường dẫn tương đối để Vite proxy sang Backend `:3000` (hoạt động đồng nhất trên cả `localhost` và điện thoại qua IP LAN mà không cần CORS).
+  - `VITE_USE_MOCK=false` — kết nối Backend + PostgreSQL 16 thật (`true` chỉ dùng để phát triển UI độc lập).
 - `backend/.env.example`:
-  - `PORT`: cổng HTTP (mặc định `3000`).
-  - `DATABASE_URL`: chuỗi kết nối PostgreSQL 16 (dùng khi tích hợp Drizzle ORM).
+  - `PORT=3000` — cổng HTTP Backend (lắng nghe `0.0.0.0`).
+  - `DATABASE_URL` — chuỗi kết nối PostgreSQL 16 (bắt buộc khi chạy thật; nếu thiếu, Backend trả `501 NOT_IMPLEMENTED` thay vì giả lập dữ liệu).
 
-Không commit file `.env` chứa thông tin cấu hình cục bộ hoặc bí mật.
+Tuyệt đối không commit file `.env` chứa thông tin cục bộ hoặc bí mật.
 
 ---
 
@@ -197,23 +231,25 @@ Không commit file `.env` chứa thông tin cấu hình cục bộ hoặc bí m�
 | Mục đích | Thư mục chạy | Lệnh |
 |---|---|---|
 | Kiểm đồng bộ contract & DTO FE/BE | Root | `node scripts/check-contract.mjs` |
-| Sinh lại fixture `docs/mock-data.json` | `backend/` | `npx tsx ../scripts/gen-mock-data.ts` |
 | Typecheck Frontend | `frontend/` | `npm run typecheck` |
-| Chạy test hợp đồng & regression (Mock) | `frontend/` | `npm test` |
-| Build production Frontend | `frontend/` | `npm run build` |
+| Chạy test Frontend (49 tests) | `frontend/` | `npm test` |
+| Build production Frontend (Real BE) | `frontend/` | `VITE_USE_MOCK=false npm run build` |
 | Typecheck Backend | `backend/` | `npm run typecheck` |
-| Chạy test lớp HTTP Backend | `backend/` | `npm test` |
+| Migrate, QA Seed & Verify QA (9/9 fixtures) | `backend/` | `npm run db:migrate && npm run db:seed:qa && npm run db:verify:qa` |
+| Demo Seed & Verify 25 DB Constraints | `backend/` | `npm run db:seed && npm run db:verify` |
+| Chạy toàn bộ test Backend + PG16 (83 tests) | `backend/` | `DATABASE_URL=... npm test` |
+| Chạy Playwright 2-Context UI E2E (BE + PG16 thật) | Root | `E2E_FE_URL=http://127.0.0.1:5173 E2E_SHOT_DIR=docs/acceptance/screenshots python3 scripts/e2e_playwright_pg16.py` |
 
 ---
 
 ## 10. Kiểm tra chất lượng tự động (GitHub Actions CI)
 
-Kho lưu trữ sử dụng workflow [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) (**PR Quality Checks**) làm cổng kiểm soát chất lượng trước khi merge vào `main`:
+Kho lưu trữ sử dụng workflow [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) (**PR Quality Checks**) làm cổng kiểm soát chất lượng bắt buộc trên `main`:
 
 - **Contract Check:** Kiểm tra đồng bộ `contract.ts` và `dto.ts` giữa Frontend và Backend (`node scripts/check-contract.mjs`) và chặn Git merge conflict markers chưa xử lý.
 - **Frontend Check:** `npm ci` → `npm run typecheck` → `npm test` → `npm run build` (Node.js 22).
 - **Backend Check:** `npm ci` → `npm run typecheck` → `npm test` (Node.js 22).
-- **Database Check (PostgreSQL 16):** Service container `postgres:16` cô lập — kiểm tra schema drift (`drizzle-kit generate`), `db:migrate`, `db:seed:qa`, `db:seed`, `db:verify` (25 DB constraints) và toàn bộ `integration.db.test.ts`.
+- **Database Check (PostgreSQL 16):** Service container `postgres:16` cô lập — kiểm tra schema drift (`drizzle-kit generate`), `db:migrate`, `db:seed:qa`, **`db:verify:qa`**, `db:seed`, `db:verify` (25 DB constraints) và toàn bộ integration/atomicity tests.
 - **Merge Gate:** Tổng hợp bắt buộc — chỉ vượt qua khi cả 4 job trên đều thành công (`success`).
 
 Chi tiết quy trình cập nhật nhánh, xử lý xung đột và đọc log CI xem tại [CONTRIBUTING.md](./CONTRIBUTING.md).
