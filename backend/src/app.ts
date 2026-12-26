@@ -3,7 +3,7 @@ import { billingRouter } from './modules/billing/routes.js';
 import { orderingRouter } from './modules/ordering/routes.js';
 import { serviceRouter } from './modules/service/routes.js';
 import { tablesRouter } from './modules/tables/routes.js';
-import { errorHandler, readRole } from './shared/http.js';
+import { endpointNotFound, errorHandler, readRole } from './shared/http.js';
 import type { Services } from './shared/services.js';
 
 export function createApp(services: Services) {
@@ -19,7 +19,7 @@ export function createApp(services: Services) {
   v1.use(billingRouter(services));
 
   app.use('/api/v1', v1);
-  app.use((_req, res) => res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Không có endpoint' } }));
+  app.use(endpointNotFound);
   app.use(errorHandler);
   return app;
 }

@@ -6,10 +6,10 @@
 
 ## 1. Active Baseline & Change-Control Policy
 
-- **Baseline hiện hành:** `00_CONTRACT v2.1` + `CR-01..05` + [W2_W3_TEAM_Master_Baseline_v1.md](./docs/W2_W3_TEAM_Master_Baseline_v1.md) (đã hợp nhất các quyết định cụ thể hóa kỹ thuật triển khai và quy ước phối hợp nhóm).
+- **Baseline hiện hành:** `00_CONTRACT v2.1` + `CR-01..06` + [W4_Implementation_Baseline_v1.md](./docs/W4_Implementation_Baseline_v1.md) (kế thừa lịch sử từ [W2_W3_TEAM_Master_Baseline_v1.md](./docs/W2_W3_TEAM_Master_Baseline_v1.md); toàn bộ quy tắc nghiệp vụ, mã định danh, DTO, API và ràng buộc dữ liệu của `v2.1` được giữ nguyên).
 - **Nguyên tắc thẩm quyền:**
   - **TV1 (BA & Team Leader):** phê duyệt mọi thay đổi quy tắc nghiệp vụ, Use Case, phạm vi MVP, state model và quyết định hợp nhất vào `main`.
-  - **TV3 (Technical Architecture) & TV4 (Data & API):** đồng thẩm định mọi thay đổi kỹ thuật (API contract, DTO, schema DB, transaction, idempotency).
+  - **TV3 (Technical Architecture & Backend Business Service) & TV4 (Database & Data Access):** đồng thẩm định mọi thay đổi kỹ thuật (API contract, DTO, schema DB, transaction, idempotency).
   - **TV5 (QA & Testing):** xác minh độ phủ kiểm thử chấp nhận và regression.
 - **Quy trình thay đổi (Change Control):**
   - Không thành viên hoặc coding agent nào được tự ý sửa đổi mã ID, endpoint, enum, tên trường DTO, công thức tính tiền hay quy tắc guard đã chốt.
@@ -23,6 +23,10 @@
 - **2 vai trò kỹ thuật:** `WAITER` và `MANAGER` (chọn tài khoản demo, gửi qua header `X-Role`).
 - **6 màn hình nghiệp vụ chính:** 3 màn hình Mobile (`/m/...`) và 3 màn hình Desktop (`/admin/...`). Màn hình chọn tài khoản demo (`/`) là điểm vào ứng dụng, không phải màn hình nghiệp vụ thứ 7.
 - **7 Use Case lõi + 1 Use Case bổ trợ:** `UC-01` .. `UC-07` và `UC-06a`.
+  - **Phân loại ưu tiên triển khai từ Tuần 4** (chi tiết tại [W4_Implementation_Baseline_v1.md](./docs/W4_Implementation_Baseline_v1.md)):
+    - *Trọng tâm (hoàn thiện chiều sâu M1–M4):* `UC-01`, `UC-02`, `UC-04`, `UC-07`.
+    - *Hỗ trợ bắt buộc (nối luồng E2E):* `UC-05`, `UC-06`.
+    - *Ưu tiên triển khai sau (M5):* `UC-03`, `UC-06a` — giữ nguyên trong baseline và hợp đồng, không tự ý xóa khi chưa có phê duyệt Change Control của TV1.
 - **6 thực thể nghiệp vụ:** `Table`, `DiningSession`, `MenuItem`, `Order`, `OrderItem`, `Payment` (kèm 1 bảng hạ tầng `idempotency_keys`).
 - **11 API endpoint REST** dưới tiền tố `/api/v1`.
 - **12 Business Rules:** `BR-01` .. `BR-12`.
@@ -52,6 +56,8 @@ Hệ thống áp dụng kiến trúc **Modular Monolith** (1 ứng dụng Fronte
 | **04. `billing`** | Xem phiếu tính tiền, kiểm tra điều kiện thanh toán, gửi yêu cầu thanh toán, xác nhận thanh toán & đóng bàn, đóng phiên không thanh toán, tính tổng tiền phải trả | `UC-06`, `UC-06a`, `UC-07` | `API-08`, `API-09`, `API-10`, `API-11` | `D-03` (`/admin/sessions/:id`) + thao tác bill/đóng trên `M-02` |
 
 > Các module là ranh giới logic sở hữu nghiệp vụ, **không** phải microservices. Module có thể gọi hàm công khai hoặc đọc entity/hợp đồng dùng chung; tuyệt đối không nhân bản entity, quy tắc hay endpoint.
+>
+> **Ranh giới phân tầng Backend (từ Tuần 4):** `Frontend (TV2) → API Layer & Business Service Layer (TV3) → Repository / Data Access Layer & PostgreSQL 16 (TV4)`. Chi tiết quyền sở hữu file và trách nhiệm transaction xem tại [W4_Implementation_Baseline_v1.md](./docs/W4_Implementation_Baseline_v1.md#4-ranh-giới-backend--quyền-sở-hữu-file-w4c-tv1-02).
 
 ---
 
@@ -282,7 +288,28 @@ Tiền tố chung: `/api/v1`. Mọi request bắt buộc có header `X-Role: WAI
 | `409` | `MENU_ITEM_UNAVAILABLE` | Món được gọi có `isAvailable = false` |
 | `409` | `PAYMENT_ALREADY_EXISTS` | Phiên đã có `Payment` thành công (với `Idempotency-Key` khác) |
 | `409` | `IDEMPOTENCY_KEY_CONFLICT` | Trùng phạm vi `(route, sessionId, idempotencyKey)` đã thành công nhưng khác payload chuẩn hóa |
-| `501` | `NOT_IMPLEMENTED` | Chỉ dùng cho backend scaffold chưa gắn DB; không được tồn tại ở backend đã nghiệm thu |
+| `501` | `NOT_IMPLEMENTED` | Chỉ dùng cho backend scaffold thiếu `DATABASE_URL`; không được tồn tại ở môi trường nghiệm thu |
+
+### Mã lỗi hạ tầng máy chủ & mã lỗi phía Client (`CR-06`)
+
+Bổ sung chính thức phân loại mã lỗi kỹ thuật theo `CR-06` (đồng bộ 1:1 với `frontend/src/shared/contract.ts` và `backend/src/shared/contract.ts`). Toàn bộ 18 mã lỗi nghiệp vụ ở bảng trên được giữ nguyên; tuyệt đối **không** dùng mã hạ tầng/client thay cho lỗi tài nguyên `404 *_NOT_FOUND` hay lỗi nghiệp vụ `409`.
+
+**1. Mã lỗi hạ tầng máy chủ (`INFRASTRUCTURE_ERROR_CODES`):**
+
+| HTTP | Error Code | Khi nào phát sinh |
+|---|---|---|
+| `404` | `ENDPOINT_NOT_FOUND` | Đường dẫn API không tồn tại (với `/api/v1/*`, vẫn qua kiểm tra `X-Role` trước) |
+| `500` | `INTERNAL_ERROR` | Lỗi máy chủ ngoài dự kiến; không lộ chi tiết DB, stack trace hay credential cho client |
+| `501` | `NOT_IMPLEMENTED` | Chỉ dùng cho backend scaffold chưa cấu hình `DATABASE_URL`; không được tồn tại ở bản nghiệm thu |
+| `503` | `SERVICE_UNAVAILABLE` | Cơ sở dữ liệu PostgreSQL hoặc hạ tầng lưu trữ tạm thời không sẵn sàng |
+
+**2. Mã lỗi chỉ phía Client (`CLIENT_ERROR_CODES` — không bao giờ phát ra trong body response của Backend):**
+
+| Client Code | Khi nào phát sinh ở Frontend | Kết quả ghi phía Server |
+|---|---|---|
+| `NETWORK_ERROR` | Lỗi mạng / không kết nối được máy chủ | Không rõ (`outcomeUnknown = true`) |
+| `REQUEST_TIMEOUT` | Quá thời gian chờ phản hồi HTTP | Không rõ (`outcomeUnknown = true`) |
+| `INVALID_RESPONSE` | Phản hồi không phải JSON/wrapper `{ data }` hoặc `{ error }` hợp lệ | Không rõ (`outcomeUnknown = true`) |
 
 > Không sử dụng các mã lỗi cũ đã bãi bỏ (`UNSERVED_ITEMS_REMAINING`, `HAS_UNFINISHED_ITEMS`, `ITEM_NOT_AVAILABLE`, `SESSION_CLOSED`).
 
@@ -366,3 +393,5 @@ Mọi bản triển khai và Pull Request phải bảo toàn các bất biến s
 8. Chỉ các dòng `SERVED` đóng góp vào `servedTotal`, `subtotal`, `grandTotal` và `Payment.totalAmount`.
 9. Mỗi phiên có tối đa 1 `Payment` thành công; retry cùng `Idempotency-Key` và cùng payload chuẩn hóa luôn trả về đúng kết quả `201` ban đầu.
 10. Không có thay đổi nào làm lệch đồng bộ giữa `frontend/src/shared/{contract,dto}.ts` và `backend/src/shared/{contract,dto}.ts`.
+
+> **Tiêu chí nghiệm thu (Definition of Done):** Một Use Case trọng tâm chỉ được đánh dấu `Done` khi chạy xuyên suốt trên Frontend API thật + Backend thật + PostgreSQL 16 thật (không còn `501 NOT_IMPLEMENTED`), vượt qua các test bắt buộc và CI **Merge Gate**, có commit SHA + minh chứng và được Team Leader (`TV1`) phê duyệt (chi tiết tại [W4_Implementation_Baseline_v1.md](./docs/W4_Implementation_Baseline_v1.md#7-definition-of-done-dod--acceptance-gate)).

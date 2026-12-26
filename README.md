@@ -2,7 +2,7 @@
 
 Ứng dụng web phục vụ quy trình vận hành bàn tại nhà hàng bia hơi theo thời gian thực trên hai thiết bị: giao diện **Mobile** cho nhân viên chạy bàn (`WAITER`) và giao diện **Desktop** cho quản lý (`MANAGER`, mô phỏng cả Bếp/Quầy bia và Thu ngân).
 
-> **Tài liệu nguồn chuẩn:** [CONTRACT.md](./CONTRACT.md) · **Baseline chốt chung W2–W3:** [docs/W2_W3_TEAM_Master_Baseline_v1.md](./docs/W2_W3_TEAM_Master_Baseline_v1.md) · **Quy trình cộng tác Git:** [CONTRIBUTING.md](./CONTRIBUTING.md) · **Hướng dẫn Coding Agent:** [AGENTS.md](./AGENTS.md) · **Lịch sử thay đổi:** [CHANGELOG.md](./CHANGELOG.md)
+> **Tài liệu nguồn chuẩn:** [CONTRACT.md](./CONTRACT.md) · **Kế hoạch triển khai & phạm vi W4+:** [docs/W4_Implementation_Baseline_v1.md](./docs/W4_Implementation_Baseline_v1.md) · **Baseline lịch sử W2–W3:** [docs/W2_W3_TEAM_Master_Baseline_v1.md](./docs/W2_W3_TEAM_Master_Baseline_v1.md) · **Quy trình cộng tác Git:** [CONTRIBUTING.md](./CONTRIBUTING.md) · **Hướng dẫn Coding Agent:** [AGENTS.md](./AGENTS.md) · **Lịch sử thay đổi:** [CHANGELOG.md](./CHANGELOG.md)
 
 ---
 
@@ -42,15 +42,15 @@ Một ứng dụng Frontend duy nhất chứa 6 màn hình nghiệp vụ chính 
 
 ---
 
-## 4. Trạng thái triển khai hiện tại
+## 4. Trạng thái triển khai hiện tại (đối chiếu `main` `7d2a2cf`)
 
 | Thành phần | Trạng thái | Chi tiết |
 |---|---|---|
-| Hợp đồng hệ thống & DTO dùng chung FE/BE | **Đã có & đã kiểm chứng** | `CONTRACT.md`, `frontend/src/shared/{contract,dto}.ts`, `backend/src/shared/{contract,dto}.ts`, kiểm đồng bộ bằng `node scripts/check-contract.mjs` |
-| Frontend 6 màn hình khung + API client + Polling 3s | **Đã có (khung chạy được)** | Đã tổ chức theo 4 module nghiệp vụ, chạy độc lập với Mock Server (`VITE_USE_MOCK=true`) |
+| Hợp đồng hệ thống & DTO dùng chung FE/BE | **Đã có & đã kiểm chứng** | `CONTRACT.md` (`v2.1` + `CR-01..06`), `frontend/src/shared/{contract,dto}.ts`, `backend/src/shared/{contract,dto}.ts`, kiểm đồng bộ bằng `node scripts/check-contract.mjs` |
+| Frontend 6 màn hình + API client + Polling 3s | **Đang tích hợp UI cuối (G3)** | Đã có bản nền trên `main` và bản UI nâng cấp trên `feature/TV2-ui-4uc` (`771b48c`, chờ đồng bộ 5 file giao nhau & mở PR UI) |
 | Mock Server in-memory & bộ test hợp đồng | **Mock / Đã kiểm chứng** | Đã đồng bộ các guard thanh toán, đóng không Payment, món 0 đồng, idempotency conflict; chỉ dùng cho phát triển UI và test đơn luồng (không thay thế BE/DB thật cho demo 2 thiết bị) |
-| Backend HTTP Layer (11 endpoint, Role guard, Zod, Idempotency header) | **Đã có & đã kiểm chứng** | Chia theo 4 module router; tầng service hiện gắn `notImplementedServices` (trả `501 NOT_IMPLEMENTED`) |
-| Backend Services thật + Drizzle ORM + PostgreSQL 16 migrations/seed | **Chưa triển khai (Kế hoạch)** | Được phát triển tiếp trên các feature branch riêng theo phân công |
+| Backend Business Services + Repository + PostgreSQL 16 (Drizzle ORM) | **Đã tích hợp trên `main`** | PR #7 và PR #10 đã hợp nhất schema/migration/seed (`QA01–QA09`), 25 DB constraints và `createDbServices()` cho cả 4 module khi cấu hình `DATABASE_URL` (`notImplementedServices` `501` chỉ còn là fallback khi thiếu `DATABASE_URL`). Đang bổ sung các ca rollback/concurrency `INT-06`, wire wrapper `INT-02` và read consistency `INT-12` |
+| Nghiệm thu cuốn chiếu `M1–M4` & E2E 2 thiết bị Wi-Fi | **Chưa Done (`Not Run`)** | Chờ hợp nhất PR UI (`feature/TV2-ui-4uc`), hoàn thiện QA/RTM (`INT-05`) và chạy E2E thật 2 thiết bị trên cùng Wi-Fi theo [W4_Implementation_Baseline_v1.md](./docs/W4_Implementation_Baseline_v1.md) |
 
 ---
 
@@ -80,11 +80,11 @@ flowchart LR
     subgraph Server["Backend Modular Monolith (Express + TS + Zod)"]
         MW["Shared Middleware<br/>X-Role · Idempotency · ErrorHandler"]
         BEMods["4 Module Routers & Services<br/>tables · ordering · service · billing"]
-        DBLayer["Centralized DB Layer<br/>Drizzle ORM (Planned)"]
+        DBLayer["Repository & Drizzle ORM<br/>withSessionLock (FOR UPDATE)"]
         MW --> BEMods --> DBLayer
     end
 
-    DB[("PostgreSQL 16<br/>6 Core Entities + idempotency_keys<br/>(Planned)")]
+    DB[("PostgreSQL 16<br/>6 Core Entities + idempotency_keys")]
 
     API -->|REST /api/v1| MW
     DBLayer --> DB
@@ -97,6 +97,7 @@ flowchart LR
 ```text
 PT-TKHT/
 ├── .github/
+│   ├── workflows/ci.yml         # PR Quality Checks (4 jobs + Merge Gate)
 │   └── pull_request_template.md
 ├── frontend/
 │   ├── src/
@@ -115,24 +116,27 @@ PT-TKHT/
 │   ├── package.json
 │   └── package-lock.json
 ├── backend/
+│   ├── drizzle/                 # Migration SQL & metadata (Drizzle Kit)
 │   ├── src/
 │   │   ├── modules/
-│   │   │   ├── tables/          # routes.ts (API-01, 02, 05)
-│   │   │   ├── ordering/        # routes.ts (API-03, 04)
-│   │   │   ├── service/         # routes.ts (API-06, 07)
-│   │   │   └── billing/         # routes.ts (API-08, 09, 10, 11)
-│   │   ├── shared/              # contract.ts, dto.ts, http.ts, idempotency.ts, services.ts
-│   │   ├── db/                  # README.md (Drizzle schema/migrations planned)
+│   │   │   ├── tables/          # routes.ts, service.ts, repository.ts (API-01, 02, 05)
+│   │   │   ├── ordering/        # routes.ts, service.ts, repository.ts (API-03, 04)
+│   │   │   ├── service/         # routes.ts, service.ts (API-06, 07)
+│   │   │   └── billing/         # routes.ts, service.ts, repository.ts (API-08, 09, 10, 11)
+│   │   ├── shared/              # contract.ts, dto.ts, http.ts, idempotency.ts, idempotent.ts, mappers.ts, repository-common.ts, services.ts
+│   │   ├── db/                  # schema.ts, index.ts, seed.ts, seed-data.ts, verify-constraints.ts, schema.test.ts
 │   │   ├── app.ts
 │   │   ├── app.test.ts
+│   │   ├── integration.db.test.ts
 │   │   └── server.ts
-│   ├── migrations/
-│   │   └── 0001_init.draft.sql  # Draft Tuần 2 (superseded — chờ TV4 thay bằng Drizzle)
 │   ├── .env.example
+│   ├── drizzle.config.ts
 │   ├── package.json
 │   └── package-lock.json
 ├── docs/
-│   ├── W2_W3_TEAM_Master_Baseline_v1.md  # Hồ sơ chốt chung Tuần 2 & Kickoff Tuần 3 (quy ước nhóm)
+│   ├── W4_Implementation_Baseline_v1.md  # Implementation Baseline W4–W5 (4 UC trọng tâm, INT-01..12, 4 AD, Tracker, Rubric)
+│   ├── W2_W3_TEAM_Master_Baseline_v1.md  # Hồ sơ chốt chung Tuần 2 & Kickoff Tuần 3 (lịch sử truy vết)
+│   ├── api-contract.md
 │   └── mock-data.json                    # Ví dụ request/response sinh tự động từ MockServer
 ├── scripts/
 │   ├── check-contract.mjs       # Kiểm đồng bộ FE/BE contract & DTO
@@ -148,7 +152,7 @@ PT-TKHT/
 
 ## 7. Cài đặt & Chạy cục bộ
 
-Yêu cầu: **Node.js ≥ 20** và **npm**.
+Yêu cầu: **Node.js ≥ 20** (CI dùng Node 22), **npm** và **PostgreSQL 16** (khi chạy Backend thật).
 
 ### Chạy Frontend ở chế độ Mock (không cần Backend/DB)
 
@@ -160,15 +164,18 @@ npm run dev:mock
 
 Mở trình duyệt tại `http://localhost:5173`. Chọn tài khoản demo (`Chạy bàn Minh` / `Quản lý Hùng`) để kiểm thử giao diện.
 
-### Chạy Backend (HTTP scaffold)
+### Chạy Backend (kết nối PostgreSQL 16 thật)
 
 ```bash
 cd backend
 npm ci
+# Cấu hình DATABASE_URL trong backend/.env (không commit .env)
+npm run db:migrate
+npm run db:seed
 npm run dev
 ```
 
-Mặc định lắng nghe tại `http://0.0.0.0:3000/api/v1` (health check: `GET /health`). Các endpoint nghiệp vụ hiện trả `501 NOT_IMPLEMENTED` cho tới khi tầng service PostgreSQL được tích hợp.
+Mặc định lắng nghe tại `http://0.0.0.0:3000/api/v1` (health check: `GET /health`). Khi có `DATABASE_URL`, Backend tự động kích hoạt `createDbServices()` cho cả 4 module; nếu thiếu `DATABASE_URL`, server rơi về scaffold `501 NOT_IMPLEMENTED` (không dùng cho nghiệm thu).
 
 ---
 
@@ -199,14 +206,28 @@ Không commit file `.env` chứa thông tin cấu hình cục bộ hoặc bí m�
 
 ---
 
-## 10. Quy trình phát triển & Phân công nhóm
+## 10. Kiểm tra chất lượng tự động (GitHub Actions CI)
+
+Kho lưu trữ sử dụng workflow [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) (**PR Quality Checks**) làm cổng kiểm soát chất lượng trước khi merge vào `main`:
+
+- **Contract Check:** Kiểm tra đồng bộ `contract.ts` và `dto.ts` giữa Frontend và Backend (`node scripts/check-contract.mjs`) và chặn Git merge conflict markers chưa xử lý.
+- **Frontend Check:** `npm ci` → `npm run typecheck` → `npm test` → `npm run build` (Node.js 22).
+- **Backend Check:** `npm ci` → `npm run typecheck` → `npm test` (Node.js 22).
+- **Database Check (PostgreSQL 16):** Service container `postgres:16` cô lập — kiểm tra schema drift (`drizzle-kit generate`), `db:migrate`, `db:seed:qa`, `db:seed`, `db:verify` (25 DB constraints) và toàn bộ `integration.db.test.ts`.
+- **Merge Gate:** Tổng hợp bắt buộc — chỉ vượt qua khi cả 4 job trên đều thành công (`success`).
+
+Chi tiết quy trình cập nhật nhánh, xử lý xung đột và đọc log CI xem tại [CONTRIBUTING.md](./CONTRIBUTING.md).
+
+---
+
+## 11. Quy trình phát triển & Phân công nhóm
 
 Xem chi tiết quy trình nhánh, commit và Pull Request tại [CONTRIBUTING.md](./CONTRIBUTING.md).
 
 | Thành viên | Vai trò chính | Trọng tâm đóng góp |
 |---|---|---|
-| **TV1 — An** | Business Analyst & Team Leader | Quy tắc nghiệp vụ, `CONTRACT.md`, phạm vi MVP, review cuối và merge vào `main` |
-| **TV2 — Thanh** | Requirements & UX | Giao diện 6 màn hình trong các module Frontend, component trình bày dùng chung |
-| **TV3 — Huy** | Technical Architecture & Integration | Kiến trúc hệ thống, routing ứng dụng, đồng bộ hợp đồng FE/BE, tích hợp module |
-| **TV4 — Hữu Việt** | Data & API | Backend business services, Drizzle ORM schema/migrations, transactions, seed dữ liệu |
-| **TV5 — Đức Anh** | QA & Testing | Bộ test regression, integration test, kiểm thử chấp nhận theo `CONTRACT.md` |
+| **TV1 — An** | Team Leader & Business Analyst | Quản lý `CONTRACT.md` & Baseline, đặc tả Use Case, Activity Diagram, Acceptance Criteria, review PR/CI, nghiệm thu cuốn chiếu từng UC và merge vào `main` |
+| **TV2 — Thanh** | Frontend & UI/UX | Hoàn thiện 6 màn hình (3 Mobile + 3 Desktop), hiển thị trạng thái đúng Contract, tích hợp API thật, polling 3s, retry/idempotency phía client |
+| **TV3 — Huy** | Technical Architecture & Backend Business Service | Kiến trúc, UML kỹ thuật (Sequence, Class, Component, State, Deployment), API Layer & **Business Service Layer** (11 service nghiệp vụ), thay thế `notImplementedServices`, Backend tests |
+| **TV4 — Hữu Việt** | Database & Data Access | ERD, Data Dictionary, PostgreSQL 16 + Drizzle schema/migrations/seed, **Repository / Data Access Layer**, Transaction Helper (`withSessionLock`), DB locks, QA fixtures & DB integration tests |
+| **TV5 — Đức Anh** | QA, Testing & Documentation | RTM, Test Case, Acceptance Test theo từng UC, E2E 2 vai trò, Bug Report/Retest/Regression, minh chứng kiểm thử và tổng hợp báo cáo |

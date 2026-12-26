@@ -1,0 +1,168 @@
+name: PR Quality Checks
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    name: Contract Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check shared frontend/backend contracts
+        run: node scripts/check-contract.mjs
+      - name: Check unresolved Git merge conflict markers
+        run: |
+          set +e
+          git grep -nE '^(<<<<<<< |=======\r?$|>>>>>>> )' -- ':!.github/workflows/ci.yml'
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo '::error::Phát hiện Git merge conflict marker chưa được xử lý trong kho lưu trữ.'
+            exit 1
+          elif [ "$status" -ne 1 ]; then
+            echo "::error::Lỗi thực thi khi chạy git grep kiểm tra conflict markers (exit code: $status)."
+            exit "$status"
+          fi
+          echo 'Không phát hiện Git merge conflict marker.'
+
+  frontend:
+    name: Frontend Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit and regression tests
+        run: npm test
+      - name: Production build
+        run: npm run build
+
+  backend:
+    name: Backend Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit and HTTP tests
+        run: npm test
+
+  database:
+    name: Database Check (PostgreSQL 16)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: quan_bia_hoi
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d quan_bia_hoi"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/quan_bia_hoi
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Schema drift (schema.ts khớp migration đã commit)
+        run: |
+          npx drizzle-kit generate --name ci-drift-check
+          if [ -n "$(git status --porcelain -- drizzle)" ]; then
+            echo "::error::schema.ts thay đổi nhưng chưa commit migration (npm run db:generate)"
+            git status --porcelain -- drizzle
+            exit 1
+          fi
+      - name: Apply Drizzle migrations (PostgreSQL 16)
+        run: npm run db:migrate
+      - name: Seed QA fixtures (QA01-QA09)
+        run: npm run db:seed:qa
+      - name: Seed demo data
+        run: npm run db:seed
+      - name: Verify 25 database constraints
+        run: npm run db:verify
+      # Chạy cuối: integration test TRUNCATE dữ liệu trước mỗi ca
+      - name: HTTP + Service + PostgreSQL integration tests
+        run: npm test
+
+  merge-gate:
+    name: Merge Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: ${{ always() }}
+    needs: [contract, frontend, backend, database]
+    steps:
+      - name: Require all quality checks to succeed
+        env:
+          CONTRACT: ${{ needs.contract.result }}
+          FRONTEND: ${{ needs.frontend.result }}
+          BACKEND: ${{ needs.backend.result }}
+          DATABASE: ${{ needs.database.result }}
+        run: |
+          printf 'Contract: %s\nFrontend: %s\nBackend: %s\nDatabase (PG 16): %s\n' "$CONTRACT" "$FRONTEND" "$BACKEND" "$DATABASE"
+          if [ "$CONTRACT" != success ] || [ "$FRONTEND" != success ] || [ "$BACKEND" != success ] || [ "$DATABASE" != success ]; then
+            echo 'One or more required checks failed, were cancelled, or were skipped.'
+            exit 1
+          fi
+          echo 'All required checks passed. Leader review is still required.'
