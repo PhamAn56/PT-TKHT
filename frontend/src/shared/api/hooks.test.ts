@@ -22,7 +22,7 @@ function renderHook<T>(hook: () => T) {
     root = createRoot(container);
     root.render(createElement(Probe));
   });
-  return { result, unmount: () => act(() => root.unmount()) };
+  return { result, rerender: () => act(() => root.render(createElement(Probe))), unmount: () => act(() => root.unmount()) };
 }
 
 const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
@@ -33,6 +33,37 @@ const deferred = <T,>() => {
 };
 
 describe('useIdempotentAction — C02', () => {
+  it('giữ ý định sau 4xx khi lần đầu mất phản hồi và tách phiên khi storage bị chặn', async () => {
+    const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('Storage blocked');
+    });
+    const send = vi.fn()
+      .mockRejectedValueOnce(new ApiError(0, 'NETWORK_ERROR', 'Mất mạng'))
+      .mockRejectedValueOnce(new ApiError(409, 'SESSION_NOT_OPEN', 'Phiên đã đóng'));
+    let scope = 'orders/1';
+    const h = renderHook(() => useIdempotentAction<number, string>(scope, send));
+    try {
+      await act(() => h.result.current.run(1));
+      const first = h.result.current.unresolved;
+      await act(() => h.result.current.run(2));
+      expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+      expect(h.result.current.unresolved).toEqual(first);
+      scope = 'orders/2';
+      h.rerender();
+      await act(() => h.result.current.run(3));
+      expect(send.mock.calls[2][0]).not.toBe(first?.key);
+      expect(h.result.current.unresolved).toBeNull();
+      scope = 'orders/1';
+      h.rerender();
+      await act(() => h.result.current.run(3));
+      expect(send.mock.calls[3]).toEqual(send.mock.calls[0]);
+    } finally {
+      act(() => h.result.current.discardConfirmed());
+      h.unmount();
+      storage.mockRestore();
+    }
+  });
+
   it('timeout → retry gửi ĐÚNG key + payload cũ dù payload trên màn hình đã đổi; thành công → key mới', async () => {
     const calls: { key: string; payload: { qty: number } }[] = [];
     const send = vi
@@ -45,7 +76,7 @@ describe('useIdempotentAction — C02', () => {
         calls.push({ key, payload });
         return Promise.resolve('ok');
       });
-    const h = renderHook(() => useIdempotentAction<{ qty: number }, string>(send));
+    const h = renderHook(() => useIdempotentAction<{ qty: number }, string>('test', send));
 
     const original = { qty: 2 };
     await act(() => h.result.current.run(original));
@@ -75,7 +106,7 @@ describe('useIdempotentAction — C02', () => {
         keys.push(key);
         return Promise.resolve('ok');
       });
-    const h = renderHook(() => useIdempotentAction<number, string>(send));
+    const h = renderHook(() => useIdempotentAction<number, string>('test', send));
     await act(() => h.result.current.run(1));
     expect(h.result.current.unresolved).toBeNull();
     expect(h.result.current.error?.category).toBe('BUSINESS');
@@ -85,10 +116,10 @@ describe('useIdempotentAction — C02', () => {
     h.unmount();
   });
 
-  it('bấm đúp trong lúc đang gửi → chỉ 1 request; 503 giữ ý định; discard() bỏ ý định', async () => {
+  it('bấm đúp trong lúc đang gửi → chỉ 1 request; 503 giữ ý định; discardConfirmed() bỏ ý định', async () => {
     const d = deferred<string>();
     const send = vi.fn().mockReturnValueOnce(d.promise).mockRejectedValue(new ApiError(503, 'SERVICE_UNAVAILABLE', 'db'));
-    const h = renderHook(() => useIdempotentAction<number, string>(send));
+    const h = renderHook(() => useIdempotentAction<number, string>('test', send));
     let p1!: Promise<unknown>;
     act(() => {
       p1 = h.result.current.run(1);
@@ -101,7 +132,7 @@ describe('useIdempotentAction — C02', () => {
     });
     await act(() => h.result.current.run(3));
     expect(h.result.current.unresolved?.payload).toBe(3);
-    act(() => h.result.current.discard());
+    act(() => h.result.current.discardConfirmed());
     expect(h.result.current.unresolved).toBeNull();
     h.unmount();
   });
@@ -157,4 +188,21 @@ describe('usePolling — C07', () => {
     hidden.mockRestore();
     h.unmount();
   });
+});
+
+it('hủy request khi unmount và không lên lịch lại nếu phản hồi về muộn', async () => {
+  vi.useFakeTimers();
+  const response = deferred<number>();
+  const fetcher = vi.fn((_signal: AbortSignal) => response.promise);
+  const h = renderHook(() => usePolling(fetcher));
+  try {
+    const signal = fetcher.mock.calls[0][0];
+    h.unmount();
+    expect(signal.aborted).toBe(true);
+    response.resolve(1);
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
 });
