@@ -2,7 +2,7 @@ import { actionScope } from '../../shared/api/hooks';
 import { useState } from 'react';
 import { Link, useParams, useLocation } from 'react-router-dom';
 import { api, formatVND as money, usePolling, useIdempotentAction } from '../../shared/api';
-import type { BillDto, CreatePaymentRequest, OrderItemDto } from '../../shared/dto';
+import type { BillDto, CreatePaymentRequest, OrderItemDto, PaymentDto } from '../../shared/dto';
 import { LABEL_VI, type PaymentMethod } from '../../shared/contract';
 import {
   Frame,
@@ -59,6 +59,13 @@ function Detail({ id, desk }: { id: number; desk: boolean }) {
   const [intent, ask] = useState<Intent>(),
     [view, show] = useState(false),
     [discarding, askDiscard] = useState(false),
+    [reconcile, setReconcile] = useState<
+      | { status: 'idle' }
+      | { status: 'loading' }
+      | { status: 'error'; message: string }
+      | { status: 'done'; sessionStatus: string; payment: PaymentDto | null }
+    >({ status: 'idle' }),
+    [ackRisk, setAckRisk] = useState(false),
     [method, choose] = useState<PaymentMethod>('CASH');
   const [msg, notify] = useState(useLocation().state?.message as string | undefined);
   const w = useWrite();
@@ -111,11 +118,30 @@ function Detail({ id, desk }: { id: number; desk: boolean }) {
     const done = await pay.run({ method });
     if (done) notify('Đã thu ' + money(done.payment.totalAmount) + ' và đóng bàn.');
     ask(undefined);
+    askDiscard(false);
     await Promise.all([q.refresh(), bill.refresh()]);
   }
+  async function openReconcilePay() {
+    setAckRisk(false);
+    setReconcile({ status: 'loading' });
+    askDiscard(true);
+    try {
+      const fresh = await api.getSession(id);
+      setReconcile({ status: 'done', sessionStatus: fresh.status, payment: fresh.payment });
+      refresh();
+    } catch (e) {
+      setReconcile({ status: 'error', message: e instanceof Error ? e.message : 'Không thể tải trạng thái phiên mới nhất.' });
+    }
+  }
+  const canConfirmDiscardPay =
+    reconcile.status === 'done' &&
+    (reconcile.sessionStatus === 'CLOSED' || !!reconcile.payment || ackRisk);
   function confirmDiscardPay() {
+    if (!canConfirmDiscardPay || pay.pending) return;
     pay.discardConfirmed();
     askDiscard(false);
+    setReconcile({ status: 'idle' });
+    setAckRisk(false);
     refresh();
   }
   function submit() {
@@ -179,42 +205,52 @@ function Detail({ id, desk }: { id: number; desk: boolean }) {
             <>
               Phiên đã đóng. Đối chiếu giao dịch bên dưới trước khi rời bàn.{' '}
               <button onClick={settle}>Kiểm tra lại giao dịch cũ</button>
-              <button
-                onClick={() => {
-                  refresh();
-                  askDiscard(true);
-                }}
-              >
-                Đã đối soát · Bỏ giữ giao dịch
-              </button>
+              <button onClick={() => void openReconcilePay()}>Đối soát · Bỏ giữ giao dịch</button>
             </>
           ) : (
             <>
               Chưa xác minh giao dịch {LABEL_VI.paymentMethod[pay.unresolved.payload.method].toLowerCase()}.{' '}
               <button onClick={settle}>Thử lại giao dịch cũ</button>
-              <button
-                onClick={() => {
-                  refresh();
-                  askDiscard(true);
-                }}
-              >
-                Đã đối soát · Bỏ giữ giao dịch
-              </button>
+              <button onClick={() => void openReconcilePay()}>Đối soát · Bỏ giữ giao dịch</button>
             </>
           )}
         </div>
       )}
       {discarding && pay.unresolved && (
-        <Modal title="Xác nhận bỏ giữ giao dịch thanh toán" close={() => askDiscard(false)}>
-          <p>
-            {s?.payment
-              ? `Phiên đã ghi nhận thanh toán ${money(s.payment.totalAmount)} (${LABEL_VI.paymentMethod[s.payment.method]}). Xác nhận bỏ giữ giao dịch cũ.`
-              : 'Chỉ hủy giữ giao dịch sau khi bạn đã tải lại phiên và xác nhận chưa có Payment nào được ghi nhận trong hệ thống.'}
-          </p>
+        <Modal title="Đối soát giao dịch thanh toán chưa rõ kết quả" close={() => askDiscard(false)}>
+          {reconcile.status === 'loading' && <p>Đang tải trạng thái thanh toán mới nhất từ máy chủ…</p>}
+          {reconcile.status === 'error' && (
+            <p className="notice">
+              Chưa thể đối soát ({reconcile.message}). Không thể bỏ giữ giao dịch khi chưa lấy được dữ liệu mới nhất.
+            </p>
+          )}
+          {reconcile.status === 'done' && (
+            <>
+              {reconcile.payment ? (
+                <p>
+                  Máy chủ đã ghi nhận thanh toán <b>{money(reconcile.payment.totalAmount)}</b> ({LABEL_VI.paymentMethod[reconcile.payment.method]}). Có thể bỏ giữ giao dịch cũ an toàn.
+                </p>
+              ) : reconcile.sessionStatus === 'CLOSED' ? (
+                <p>Phiên đã ở trạng thái <b>CLOSED</b> trên máy chủ. Có thể bỏ giữ giao dịch cũ.</p>
+              ) : (
+                <>
+                  <p className="notice">
+                    Chưa thấy Payment mới sau khi tải lại <b>không chứng minh</b> giao dịch cũ đã thất bại — giao dịch cũ vẫn có thể đang xử lý hoặc commit muộn. Ưu tiên bấm <b>&ldquo;Thử lại an toàn cùng key cũ&rdquo;</b> trước.
+                  </p>
+                  <label>
+                    <input type="checkbox" checked={ackRisk} onChange={(e) => setAckRisk(e.target.checked)} /> Tôi đã đối soát với thu ngân/hệ thống và chấp nhận bỏ giữ giao dịch này.
+                  </label>
+                </>
+              )}
+            </>
+          )}
           <div className="actions">
             <button onClick={() => askDiscard(false)}>Quay lại</button>
-            <button className="primary" onClick={confirmDiscardPay}>
-              Xác nhận đã đối soát
+            <button className="primary" disabled={pay.pending} onClick={settle}>
+              Thử lại an toàn cùng key cũ
+            </button>
+            <button disabled={!canConfirmDiscardPay || pay.pending} onClick={confirmDiscardPay}>
+              Xác nhận bỏ giữ giao dịch
             </button>
           </div>
         </Modal>

@@ -134,3 +134,38 @@ it('recovers unresolved intent from cold sessionStorage and honors discardConfir
     sessionStorage.removeItem('bh.intent.' + scope);
   }
 });
+
+it('keeps snapshot on 4xx after prior unknown outcome until explicit discardConfirmed()', async () => {
+  const scope = 'orders/after-unknown-409';
+  const send = vi
+    .fn()
+    .mockRejectedValueOnce(new ApiError(0, 'REQUEST_TIMEOUT', 'timeout'))
+    .mockRejectedValueOnce(new ApiError(409, 'SESSION_NOT_OPEN', 'closed'));
+  let action!: ReturnType<typeof useIdempotentAction<{ items: number[] }, number>>;
+  function Test() {
+    action = useIdempotentAction(scope, send);
+    return null;
+  }
+  const root = createRoot(document.createElement('div'));
+  try {
+    await act(async () => root.render(<Test />));
+    await act(async () => {
+      await action.run({ items: [1] });
+    });
+    const firstKey = action.unresolved?.key;
+    expect(firstKey).toBeTruthy();
+    // Retry nhận 409 sau unknown → KHÔNG tự xóa snapshot
+    await act(async () => {
+      await action.run({ items: [999] });
+    });
+    expect(send.mock.calls[1]).toEqual([firstKey, { items: [1] }]);
+    expect(action.unresolved?.key).toBe(firstKey);
+    // Chỉ xóa khi người dùng xác nhận discardConfirmed() sau đối soát
+    act(() => action.discardConfirmed());
+    expect(action.unresolved).toBeNull();
+    expect(sessionStorage.getItem('bh.intent.' + scope)).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    sessionStorage.removeItem('bh.intent.' + scope);
+  }
+});

@@ -24,7 +24,14 @@ function Order({ id }: { id: number }) {
   const [draft, set] = useState<Draft>(() => loadDraft<Draft>(slot) ?? { lines: [], note: '' });
   const [cart, show] = useState(!!send.unresolved || !!draft.lines.length),
     [confirm, ask] = useState(false),
-    [discarding, askDiscard] = useState(false);
+    [discarding, askDiscard] = useState(false),
+    [reconcile, setReconcile] = useState<
+      | { status: 'idle' }
+      | { status: 'loading' }
+      | { status: 'error'; message: string }
+      | { status: 'done'; sessionStatus: string; orderCount: number }
+    >({ status: 'idle' }),
+    [ackRisk, setAckRisk] = useState(false);
   const [cat, group] = useState('ALL'),
     [term, search] = useState('');
   const [session, menu] = q.data ?? [null, []],
@@ -62,16 +69,34 @@ function Order({ id }: { id: number }) {
       })),
     });
     ask(false);
+    askDiscard(false);
     if (result) {
       saveDraft(slot, null);
       nav(target, { replace: true, state: { message: 'Đã gửi lượt ' + result.roundNumber + ' đến bếp.' } });
     } else q.refresh();
   }
+  async function openReconcile() {
+    setAckRisk(false);
+    setReconcile({ status: 'loading' });
+    askDiscard(true);
+    try {
+      const fresh = await api.getSession(id);
+      setReconcile({ status: 'done', sessionStatus: fresh.status, orderCount: fresh.orders.length });
+      void q.refresh();
+    } catch (e) {
+      setReconcile({ status: 'error', message: e instanceof Error ? e.message : 'Không thể tải trạng thái phiên mới nhất.' });
+    }
+  }
+  const canConfirmDiscard =
+    reconcile.status === 'done' && (reconcile.sessionStatus !== 'OPEN' || ackRisk);
   function confirmDiscard() {
+    if (!canConfirmDiscard || send.pending) return;
     send.discardConfirmed();
     saveDraft(slot, null);
     set({ lines: [], note: '' });
     askDiscard(false);
+    setReconcile({ status: 'idle' });
+    setAckRisk(false);
     q.refresh();
   }
   const list = menu.filter(
@@ -107,25 +132,41 @@ function Order({ id }: { id: number }) {
             Gửi lại đúng lượt này
           </button>
           <button onClick={() => nav(target)}>Kiểm tra phiên</button>
-          <button
-            onClick={() => {
-              q.refresh();
-              askDiscard(true);
-            }}
-          >
-            Đã đối soát · Bỏ giữ lượt
-          </button>
+          <button onClick={() => void openReconcile()}>Đối soát · Bỏ giữ lượt</button>
         </div>
       )}
       {discarding && send.unresolved && (
-        <Modal title="Xác nhận bỏ giữ lượt gọi món" close={() => askDiscard(false)}>
-          <p>
-            Chỉ hủy giữ lượt sau khi bạn đã kiểm tra chi tiết phiên ({session ? `hiện có ${session.orders.length} lượt đã lưu` : 'đang tải'}) để tránh gọi trùng món.
-          </p>
+        <Modal title="Đối soát lượt gọi món chưa rõ kết quả" close={() => askDiscard(false)}>
+          {reconcile.status === 'loading' && <p>Đang tải trạng thái phiên mới nhất từ máy chủ…</p>}
+          {reconcile.status === 'error' && (
+            <p className="notice">
+              Chưa thể đối soát ({reconcile.message}). Không thể bỏ giữ lượt khi chưa lấy được dữ liệu mới nhất.
+            </p>
+          )}
+          {reconcile.status === 'done' && (
+            <>
+              <p>
+                Trạng thái phiên mới nhất: <b>{reconcile.sessionStatus}</b> · Hiện có <b>{reconcile.orderCount}</b> lượt đã lưu.
+              </p>
+              {reconcile.sessionStatus === 'OPEN' && (
+                <>
+                  <p className="notice">
+                    Chưa thấy lượt mới sau khi tải lại <b>không chứng minh</b> request cũ đã thất bại — request cũ vẫn có thể đang xử lý hoặc commit muộn ở máy chủ. Ưu tiên bấm <b>&ldquo;Gửi lại an toàn cùng key cũ&rdquo;</b> trước.
+                  </p>
+                  <label>
+                    <input type="checkbox" checked={ackRisk} onChange={(e) => setAckRisk(e.target.checked)} /> Tôi đã đối soát trực tiếp với bếp/phiên và chấp nhận bỏ giữ lượt này.
+                  </label>
+                </>
+              )}
+            </>
+          )}
           <div className="actions">
             <button onClick={() => askDiscard(false)}>Quay lại</button>
-            <button className="primary" onClick={confirmDiscard}>
-              Xác nhận đã đối soát
+            <button className="primary" disabled={send.pending} onClick={submit}>
+              Gửi lại an toàn cùng key cũ
+            </button>
+            <button disabled={!canConfirmDiscard || send.pending} onClick={confirmDiscard}>
+              Xác nhận bỏ giữ lượt
             </button>
           </div>
         </Modal>
