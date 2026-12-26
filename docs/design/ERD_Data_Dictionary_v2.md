@@ -3,6 +3,7 @@
 - **Chủ sở hữu dữ liệu:** TV4 — Hữu Việt (đồng rà soát TV3 — Huy & TV1 — An)
 - **Nguồn chuẩn:** [backend/src/db/schema.ts](../../backend/src/db/schema.ts), [backend/drizzle/0000_wide_stryfe.sql](../../backend/drizzle/0000_wide_stryfe.sql), [backend/src/db/verify-constraints.ts](../../backend/src/db/verify-constraints.ts) (25 ràng buộc đã kiểm chứng trên PostgreSQL 16.16)
 - **Hợp đồng đối chiếu:** [CONTRACT.md §8, §14, §15](../../CONTRACT.md)
+- **Mốc đồng bộ mã nguồn:** `main` `761aa92` (đã tích hợp PR #14 Backend + DB & CI `db:verify:qa`)
 
 ---
 
