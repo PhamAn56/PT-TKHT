@@ -1,3 +1,4 @@
+import { actionScope } from '../../shared/api/hooks';
 import { useState } from 'react';
 import { Link, useParams, useLocation } from 'react-router-dom';
 import { api, formatVND as money, usePolling, useIdempotentAction } from '../../shared/api';
@@ -59,7 +60,7 @@ function Detail({ id, desk }: { id: number; desk: boolean }) {
     [method, choose] = useState<PaymentMethod>('CASH');
   const [msg, notify] = useState(useLocation().state?.message as string | undefined);
   const w = useWrite();
-  const pay = useIdempotentAction('payments/' + id, (key, body: CreatePaymentRequest) =>
+  const pay = useIdempotentAction(actionScope('payments', id), (key, body: CreatePaymentRequest) =>
     api.pay(id, body, key),
   );
   const q = usePolling((signal) => api.getSession(id, { signal }));
@@ -77,7 +78,7 @@ function Detail({ id, desk }: { id: number; desk: boolean }) {
     closed = s?.status === 'CLOSED',
     pending = s?.summary.pendingItemCount;
   const all = s?.orders.flatMap((o) => o.items) || [];
-  const frozen = !!q.error || w.busy || pay.pending || !!pay.snap;
+  const frozen = !!q.error || w.busy || pay.pending || !!pay.unresolved;
   const canRequest = open && s?.summary.canRequestBill === true;
   const canClose = open && s?.summary.canCloseEmpty === true;
   const canPay =
@@ -87,6 +88,7 @@ function Detail({ id, desk }: { id: number; desk: boolean }) {
     b?.sessionId === id &&
     b.sessionStatus === s.status &&
     b.blockingItemCount === 0 &&
+    b.lines.some(line => line.billable) &&
     !bill.error;
   const live = intent && 'item' in intent ? all.find((i) => i.id === intent.item.id) : undefined;
   const allowed =
@@ -100,11 +102,10 @@ function Detail({ id, desk }: { id: number; desk: boolean }) {
   const begin = (i: Intent) => {
     notify('');
     w.clear();
-    pay.clearError();
     ask(i);
   };
   async function settle() {
-    if (!pay.snap && (!canPay || frozen)) return;
+    if (!pay.unresolved && (!canPay || frozen)) return;
     const done = await pay.run({ method });
     if (done) notify('Đã thu ' + money(done.payment.totalAmount) + ' và đóng bàn.');
     ask(undefined);
@@ -165,13 +166,16 @@ function Detail({ id, desk }: { id: number; desk: boolean }) {
         </div>
       )}
       <ErrorBox error={pay.error} />
-      {desk && pay.snap && !pay.pending && (
+      {desk && pay.unresolved && !pay.pending && (
         <div className="notice">
           {closed ? (
-            'Phiên đã đóng. Đối chiếu giao dịch bên dưới trước khi rời bàn.'
+            <>
+              Phiên đã đóng. Đối chiếu giao dịch bên dưới trước khi rời bàn.
+              <button onClick={settle}>Kiểm tra lại giao dịch cũ</button>
+            </>
           ) : (
             <>
-              Chưa xác minh giao dịch {LABEL_VI.paymentMethod[pay.snap.body.method].toLowerCase()}.{' '}
+              Chưa xác minh giao dịch {LABEL_VI.paymentMethod[pay.unresolved.payload.method].toLowerCase()}.{' '}
               <button onClick={settle}>Thử lại giao dịch cũ</button>
             </>
           )}
@@ -303,7 +307,7 @@ function Detail({ id, desk }: { id: number; desk: boolean }) {
                     Phương thức thanh toán
                     <select
                       disabled={frozen || !canPay}
-                      value={pay.snap?.body.method ?? method}
+                      value={pay.unresolved?.payload.method ?? method}
                       onChange={(e) => choose(e.target.value as PaymentMethod)}
                     >
                       <option value="CASH">Tiền mặt</option>

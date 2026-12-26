@@ -67,58 +67,60 @@ export function AdminKitchen() {
             </select>
           </div>
           {q.data && (
-            <section className="card kitchen">
-              <div className="ticket band">
-                <span>Bàn / Lượt</span>
-                <span>Món gọi</span>
-                <span>Giờ gọi</span>
-                <span>Trạng thái</span>
-                <span>Thao tác</span>
-              </div>
-              {rows.map((i) => (
-                <div key={i.id} data-item={i.id} className="ticket line">
-                  <div>
-                    <b>{i.tableCode}</b>
-                    <small>Lượt {i.roundNumber}</small>
-                  </div>
-                  <div>
-                    <b>
-                      {i.menuItemName} × {i.quantity}
-                    </b>
-                    <small>{i.note || LABEL_VI.category[i.category]}</small>
-                  </div>
-                  <span>{clock(i.orderedAt)}</span>
-                  <div>
-                    <ItemBadge status={i.status} />
-                  </div>
-                  {i.status === 'READY' ? (
-                    <small>Chờ nhân viên mang ra</small>
-                  ) : (
-                    <div className="actions">
-                      <button
-                        className="primary"
-                        disabled={w.busy || !!q.error}
-                        onClick={() => update(i, i.status === 'NEW' ? 'PREPARING' : 'READY')}
-                      >
-                        {i.status === 'NEW' ? 'Bắt đầu' : 'Hoàn tất'}
-                      </button>
-                      <button
-                        className="danger"
-                        disabled={w.busy || !!q.error}
-                        onClick={() => {
-                          w.clear();
-                          choose(i);
-                          setReason('');
-                        }}
-                      >
-                        Báo hết
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
-              {!rows.length && <p>Không có món trong nhóm này.</p>}
-            </section>
+            <div className="kitchen">
+              {(['NEW', 'PREPARING', 'READY'] as const).map(status => {
+                if (filter && filter !== status) return null;
+                const column = rows.filter(item => item.status === status);
+                return (
+                  <section className="card" key={status}>
+                    <h2>{LABEL_VI.orderItem[status]} · {column.length}</h2>
+                    {column.map((i) => (
+                      <div key={i.id} data-item={i.id} className="kitchen-item line">
+                        <div>
+                          <b>{i.tableCode}</b>
+                          <small>Lượt {i.roundNumber}</small>
+                        </div>
+                        <div>
+                          <b>
+                            {i.menuItemName} × {i.quantity}
+                          </b>
+                          <small>{i.note || LABEL_VI.category[i.category]}</small>
+                        </div>
+                        <span>{clock(i.orderedAt)}</span>
+                        <div>
+                          <ItemBadge status={i.status} />
+                        </div>
+                        {i.status === 'READY' ? (
+                          <small>Chờ nhân viên mang ra</small>
+                        ) : (
+                          <div className="actions">
+                            <button
+                              className="primary"
+                              disabled={w.busy || !!q.error}
+                              onClick={() => update(i, i.status === 'NEW' ? 'PREPARING' : 'READY')}
+                            >
+                              {i.status === 'NEW' ? 'Bắt đầu' : 'Hoàn tất'}
+                            </button>
+                            <button
+                              className="danger"
+                              disabled={w.busy || !!q.error}
+                              onClick={() => {
+                                w.clear();
+                                choose(i);
+                                setReason('');
+                              }}
+                            >
+                              Báo hết
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                    {!column.length && <p>Không có món trong nhóm này.</p>}
+                  </section>
+                );
+              })}
+            </div>
           )}
         </>
       )}

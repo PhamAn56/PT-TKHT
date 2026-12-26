@@ -513,22 +513,29 @@ main {
 .menu .line p {
   padding: 12px;
 }
-.ticket {
+.kitchen {
   display: grid;
-  grid-template-columns: 1fr 2fr 1fr 1.2fr 2fr;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  align-items: start;
+  gap: 16px;
+}
+.kitchen-item {
+  display: grid;
+  grid-template-columns: auto 1fr;
   align-items: center;
   gap: 10px;
-  padding: 14px;
+  padding: 14px 0;
+  overflow-wrap: anywhere;
 }
-.ticket.band {
-  margin: 0;
+.kitchen-item .actions {
+  grid-column: 1 / -1;
 }
 .actions {
   margin-top: 18px;
   justify-content: flex-end;
   flex-wrap: wrap;
 }
-.ticket .actions {
+.kitchen-item .actions {
   margin: 0;
   justify-content: flex-start;
 }
@@ -628,13 +635,7 @@ dialog > .row:first-child button {
   .columns {
     display: block;
   }
-  .ticket {
-    grid-template-columns: 1fr 2fr 1fr;
-  }
-  .ticket.band {
-    display: none;
-  }
-  .ticket .actions {
+  .kitchen-item .actions {
     grid-column: span 2;
   }
   .desk nav > * {
@@ -664,9 +665,6 @@ dialog > .row:first-child button {
   .desk .stat {
     font-size: 14px;
     padding: 9px;
-  }
-  .desk .ticket {
-    padding-inline: 0;
   }
   .desk .card {
     padding: 12px;

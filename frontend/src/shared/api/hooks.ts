@@ -1,13 +1,20 @@
 /**
- * Hook dùng chung cho màn hình:
- *  - usePolling: TECH-03, gọi lại mỗi 3s, tạm dừng khi tab ẩn, gọi ngay khi tab hiện lại.
- *  - useIdempotentAction: giữ 1 Idempotency-Key cho 1 "ý định gửi"; bấm đúp / retry dùng lại key,
- *    thành công thì sinh key mới cho lần gửi sau.
+ * Hook dùng chung cho màn hình (owner: TV3):
+ *  - usePolling (TECH-03, C07): 1 chuỗi poll duy nhất mỗi 3s, dừng khi tab ẩn, gọi ngay khi tab hiện lại
+ *    hoặc khi refresh(); response cũ KHÔNG BAO GIỜ ghi đè response mới hơn.
+ *  - useIdempotentAction (CONTRACT §14, C02): 1 "ý định gửi" = 1 cặp (Idempotency-Key, payload) cố định.
+ *    Khi chưa rõ kết quả (timeout, mất mạng, 5xx) → retry dùng ĐÚNG key + payload cũ, bất kể giỏ hàng / lựa chọn
+ *    trên màn hình đã thay đổi. Chỉ sinh key mới khi ý định trước đã thành công hoặc bị từ chối chắc chắn (4xx).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, newIdempotencyKey } from './http';
+import { getCurrentRole } from './session';
+import { API_BASE, ApiError, newIdempotencyKey } from './http';
 
 export const POLL_INTERVAL_MS = 3000;
+
+function toApiError(e: unknown): ApiError {
+  return e instanceof ApiError ? e : new ApiError(0, 'INVALID_RESPONSE', String(e));
+}
 
 export function usePolling<T>(fetcher: (signal: AbortSignal) => Promise<T>, deps: unknown[] = []) {
   const [data, setData] = useState<T | null>(null);
@@ -21,55 +28,60 @@ export function usePolling<T>(fetcher: (signal: AbortSignal) => Promise<T>, deps
     let timer: ReturnType<typeof setTimeout> | undefined;
     let ctrl: AbortController | undefined;
     let alive = true;
+    /** Số thứ tự lượt gọi mới nhất — chỉ lượt mới nhất được ghi state và hẹn lượt kế tiếp (C07). */
+    let latest = 0;
+
+    const stop = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      ctrl?.abort();
+    };
 
     const tick = async () => {
-      clearTimeout(timer);
-      if (document.hidden) return; // tab ẩn → dừng
-      ctrl?.abort();
-      const active = new AbortController();
-      ctrl = active;
+      const seq = ++latest;
+      stop(); // hủy timer + request đang chạy → không bao giờ có 2 chuỗi poll song song
+      if (document.hidden) return;
+      const mine = new AbortController();
+      ctrl = mine;
       try {
-        const d = await fetcherRef.current(ctrl.signal);
-        if (alive && ctrl === active) {
-          setData(d);
-          setError(null);
-        }
+        const d = await fetcherRef.current(mine.signal);
+        if (!alive || seq !== latest) return; // response cũ về muộn → bỏ
+        setData(d);
+        setError(null);
       } catch (e) {
-        if ((e as Error).name === 'AbortError') return;
-        if (alive && ctrl === active)
-          setError(e instanceof ApiError ? e : new ApiError(0, 'UNKNOWN_ERROR', String(e)));
+        if (!alive || seq !== latest || (e as Error).name === 'AbortError') return;
+        setError(toApiError(e));
       } finally {
-        if (alive && ctrl === active) {
+        if (alive && seq === latest) {
           setLoading(false);
-          timer = setTimeout(tick, POLL_INTERVAL_MS);
+          if (!document.hidden) timer = setTimeout(tick, POLL_INTERVAL_MS);
         }
       }
     };
     tickRef.current = tick;
     const onVis = () => {
       if (document.hidden) {
-        clearTimeout(timer);
-        ctrl?.abort();
-        ctrl = undefined;
-      } else void tick();
+        latest++; // vô hiệu lượt đang chạy
+        stop();
+      } else {
+        void tick();
+      }
     };
     document.addEventListener('visibilitychange', onVis);
-    tick();
+    void tick();
     return () => {
       alive = false;
-      clearTimeout(timer);
-      ctrl?.abort();
+      stop();
       document.removeEventListener('visibilitychange', onVis);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 
-  /** gọi sau khi thao tác xong để cập nhật ngay, không chờ 3s */
+  /** Gọi sau mutation để cập nhật ngay; an toàn khi gọi dồn dập (chỉ lượt cuối có hiệu lực). */
   const refresh = useCallback(() => tickRef.current(), []);
   return { data, error, loading, refresh };
 }
 
-// Snapshot scoped by endpoint and session. Keep a fallback for blocked storage.
 const memory = new Map<string, string>();
 export function saveDraft(key: string, value: unknown) {
   const json = JSON.stringify(value);
@@ -89,54 +101,63 @@ export function loadDraft<T>(key: string): T | null {
     return null;
   }
 }
-type Snapshot<T> = { key: string; body: T };
+
+export function actionScope(endpoint: string, sessionId: number) {
+  return JSON.stringify([API_BASE, getCurrentRole(), endpoint, sessionId]);
+}
+
+type Intent<P> = { key: string; payload: P };
 const sending = new Set<string>();
-export function useIdempotentAction<T, R>(scope: string, action: (key: string, body: T) => Promise<R>) {
+
+export function useIdempotentAction<P, R>(scope: string, send: (key: string, payload: P) => Promise<R>) {
   const slot = 'bh.intent.' + scope;
-  const [snap, setSnap] = useState(() => loadDraft<Snapshot<T>>(slot));
-  const [pending, setPending] = useState(false),
-    [error, setError] = useState<unknown>();
-  function store(next: Snapshot<T> | null) {
-    saveDraft(slot, next);
-    setSnap(next);
+  const [state, setState] = useState<{
+    slot: string;
+    unresolved: Intent<P> | null;
+    error: ApiError | null;
+  }>(() => ({ slot, unresolved: loadDraft(slot), error: null }));
+  const current = state.slot === slot ? state : { slot, unresolved: loadDraft<Intent<P>>(slot), error: null };
+  if (state.slot !== slot) setState(current);
+
+  // Khi quay lại màn hình lúc request cũ đang chạy, nhận kết quả theo đúng scope.
+  useEffect(() => {
+    const refresh = () => setState(previous => ({
+      ...previous,
+      unresolved: loadDraft<Intent<P>>(slot),
+    }));
+    const event = 'bh.intent.changed.' + slot;
+    window.addEventListener(event, refresh);
+    return () => window.removeEventListener(event, refresh);
+  }, [slot]);
+
+  function store(unresolved: Intent<P> | null, error: ApiError | null = null) {
+    saveDraft(slot, unresolved);
+    setState(previous => previous.slot === slot ? { slot, unresolved, error } : previous);
   }
-  async function run(body: T) {
+
+  async function run(payload: P): Promise<R | undefined> {
     if (sending.has(slot)) return;
+    const prior = loadDraft<Intent<P>>(slot);
+    const intent = prior ?? { key: newIdempotencyKey(), payload: structuredClone(payload) };
     sending.add(slot);
-    setPending(true);
-    setError(null);
-    const prior = loadDraft<Snapshot<T>>(slot);
-    const frozen = prior ?? { key: newIdempotencyKey(), body: JSON.parse(JSON.stringify(body)) as T };
-    store(frozen);
+    store(intent);
     try {
-      const res = await action(frozen.key, frozen.body);
+      const result = await send(intent.key, structuredClone(intent.payload));
       store(null);
-      return res;
+      return result;
     } catch (e) {
-      // A rejected retry need not prove that an earlier write failed.
-      if (
-        e instanceof ApiError &&
-        e.status >= 400 &&
-        e.status < 500 &&
-        e.status !== 408 &&
-        e.code !== 'UNKNOWN_ERROR' &&
-        (!prior ||
-          [
-            'SESSION_NOT_OPEN',
-            'SESSION_NOT_BILL_REQUESTED',
-            'MENU_ITEM_UNAVAILABLE',
-            'PAYMENT_ALREADY_EXISTS',
-            'VALIDATION_ERROR',
-            'ITEMS_NOT_SERVED',
-            'SESSION_EMPTY',
-          ].includes(e.code))
-      )
-        store(null);
-      setError(e);
+      const error = toApiError(e);
+      const rejected = !prior && error.category === 'BUSINESS' && error.status >= 400 && error.status < 500;
+      store(rejected ? null : intent, error);
     } finally {
       sending.delete(slot);
-      setPending(false);
+      window.dispatchEvent(new Event('bh.intent.changed.' + slot));
     }
   }
-  return { run, pending, error, snap, clearError: () => setError(null) };
+
+  function discardConfirmed() {
+    if (!sending.has(slot)) store(null);
+  }
+
+  return { run, pending: sending.has(slot), error: current.error, unresolved: current.unresolved, discardConfirmed };
 }

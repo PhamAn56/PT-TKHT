@@ -6,7 +6,7 @@
 
 ## 1. Active Baseline & Change-Control Policy
 
-- **Baseline hiện hành:** `00_CONTRACT v2.1` + `CR-01..05` + [W4_Implementation_Baseline_v1.md](./docs/W4_Implementation_Baseline_v1.md) (kế thừa lịch sử từ [W2_W3_TEAM_Master_Baseline_v1.md](./docs/W2_W3_TEAM_Master_Baseline_v1.md); toàn bộ quy tắc nghiệp vụ, mã định danh, DTO, API và ràng buộc dữ liệu của `v2.1` được giữ nguyên).
+- **Baseline hiện hành:** `00_CONTRACT v2.1` + `CR-01..06` + [W4_Implementation_Baseline_v1.md](./docs/W4_Implementation_Baseline_v1.md) (kế thừa lịch sử từ [W2_W3_TEAM_Master_Baseline_v1.md](./docs/W2_W3_TEAM_Master_Baseline_v1.md); toàn bộ quy tắc nghiệp vụ, mã định danh, DTO, API và ràng buộc dữ liệu của `v2.1` được giữ nguyên).
 - **Nguyên tắc thẩm quyền:**
   - **TV1 (BA & Team Leader):** phê duyệt mọi thay đổi quy tắc nghiệp vụ, Use Case, phạm vi MVP, state model và quyết định hợp nhất vào `main`.
   - **TV3 (Technical Architecture & Backend Business Service) & TV4 (Database & Data Access):** đồng thẩm định mọi thay đổi kỹ thuật (API contract, DTO, schema DB, transaction, idempotency).
@@ -288,7 +288,28 @@ Tiền tố chung: `/api/v1`. Mọi request bắt buộc có header `X-Role: WAI
 | `409` | `MENU_ITEM_UNAVAILABLE` | Món được gọi có `isAvailable = false` |
 | `409` | `PAYMENT_ALREADY_EXISTS` | Phiên đã có `Payment` thành công (với `Idempotency-Key` khác) |
 | `409` | `IDEMPOTENCY_KEY_CONFLICT` | Trùng phạm vi `(route, sessionId, idempotencyKey)` đã thành công nhưng khác payload chuẩn hóa |
-| `501` | `NOT_IMPLEMENTED` | Chỉ dùng cho backend scaffold chưa gắn DB; không được tồn tại ở backend đã nghiệm thu |
+| `501` | `NOT_IMPLEMENTED` | Chỉ dùng cho backend scaffold thiếu `DATABASE_URL`; không được tồn tại ở môi trường nghiệm thu |
+
+### Mã lỗi hạ tầng máy chủ & mã lỗi phía Client (`CR-06`)
+
+Bổ sung chính thức phân loại mã lỗi kỹ thuật theo `CR-06` (đồng bộ 1:1 với `frontend/src/shared/contract.ts` và `backend/src/shared/contract.ts`). Toàn bộ 18 mã lỗi nghiệp vụ ở bảng trên được giữ nguyên; tuyệt đối **không** dùng mã hạ tầng/client thay cho lỗi tài nguyên `404 *_NOT_FOUND` hay lỗi nghiệp vụ `409`.
+
+**1. Mã lỗi hạ tầng máy chủ (`INFRASTRUCTURE_ERROR_CODES`):**
+
+| HTTP | Error Code | Khi nào phát sinh |
+|---|---|---|
+| `404` | `ENDPOINT_NOT_FOUND` | Đường dẫn API không tồn tại (với `/api/v1/*`, vẫn qua kiểm tra `X-Role` trước) |
+| `500` | `INTERNAL_ERROR` | Lỗi máy chủ ngoài dự kiến; không lộ chi tiết DB, stack trace hay credential cho client |
+| `501` | `NOT_IMPLEMENTED` | Chỉ dùng cho backend scaffold chưa cấu hình `DATABASE_URL`; không được tồn tại ở bản nghiệm thu |
+| `503` | `SERVICE_UNAVAILABLE` | Cơ sở dữ liệu PostgreSQL hoặc hạ tầng lưu trữ tạm thời không sẵn sàng |
+
+**2. Mã lỗi chỉ phía Client (`CLIENT_ERROR_CODES` — không bao giờ phát ra trong body response của Backend):**
+
+| Client Code | Khi nào phát sinh ở Frontend | Kết quả ghi phía Server |
+|---|---|---|
+| `NETWORK_ERROR` | Lỗi mạng / không kết nối được máy chủ | Không rõ (`outcomeUnknown = true`) |
+| `REQUEST_TIMEOUT` | Quá thời gian chờ phản hồi HTTP | Không rõ (`outcomeUnknown = true`) |
+| `INVALID_RESPONSE` | Phản hồi không phải JSON/wrapper `{ data }` hoặc `{ error }` hợp lệ | Không rõ (`outcomeUnknown = true`) |
 
 > Không sử dụng các mã lỗi cũ đã bãi bỏ (`UNSERVED_ITEMS_REMAINING`, `HAS_UNFINISHED_ITEMS`, `ITEM_NOT_AVAILABLE`, `SESSION_CLOSED`).
 

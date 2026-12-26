@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api, formatVND as money, useIdempotentAction, usePolling } from '../../shared/api';
-import { loadDraft, saveDraft } from '../../shared/api/hooks';
+import { actionScope, loadDraft, saveDraft } from '../../shared/api/hooks';
 import type { MenuItemDto, CreateOrderRequest } from '../../shared/dto';
 import { Frame, Loading, Modal, Icon, ErrorBox } from '../../shared/components/common';
 type Line = { item: MenuItemDto; qty: number; note: string };
@@ -12,22 +12,23 @@ export function MobileOrder() {
   return <Order key={id} id={id} />;
 }
 function Order({ id }: { id: number }) {
-  const nav = useNavigate(),
-    slot = 'bh.cart.' + id;
+  const nav = useNavigate();
+  const scope = actionScope('orders', id);
+  const slot = 'bh.cart.' + scope;
   const q = usePolling(async (signal) =>
     Promise.all([api.getSession(id, { signal }), api.listMenuItems({ signal })]),
   );
-  const send = useIdempotentAction('orders/' + id, (key, body: CreateOrderRequest) =>
+  const send = useIdempotentAction(scope, (key, body: CreateOrderRequest) =>
     api.createOrder(id, body, key),
   );
   const [draft, set] = useState<Draft>(() => loadDraft<Draft>(slot) ?? { lines: [], note: '' });
-  const [cart, show] = useState(!!send.snap || !!draft.lines.length),
+  const [cart, show] = useState(!!send.unresolved || !!draft.lines.length),
     [confirm, ask] = useState(false);
   const [cat, group] = useState('ALL'),
     [term, search] = useState('');
   const [session, menu] = q.data ?? [null, []],
     { lines, note } = draft;
-  const blocked = !!send.snap || session?.status !== 'OPEN' || !!q.error;
+  const blocked = !!send.unresolved || session?.status !== 'OPEN' || !!q.error;
   const amount = lines.reduce((s, l) => s + l.qty * l.item.price, 0),
     units = lines.reduce((s, l) => s + l.qty, 0);
   const current = (l: Line) => menu.find((m) => m.id === l.item.id);
@@ -39,8 +40,8 @@ function Order({ id }: { id: number }) {
     lines.every((l) => l.qty > 0 && l.qty <= 99 && l.note.trim().length <= 200 && !invalid(l));
   const target = '/m/sessions/' + id;
   useEffect(() => {
-    if (send.snap && !send.pending) show(true);
-  }, [send.snap, send.pending]);
+    if (send.unresolved && !send.pending) show(true);
+  }, [send.unresolved, send.pending]);
   function change(next: Draft) {
     if (blocked) return;
     saveDraft(slot, next);
@@ -50,7 +51,7 @@ function Order({ id }: { id: number }) {
     change({ ...draft, lines: lines.map((l, j) => (i === j ? { ...l, ...p } : l)) });
   }
   async function submit() {
-    if (!send.snap && (!valid || blocked)) return;
+    if (!send.unresolved && (!valid || blocked)) return;
     const result = await send.run({
       ...(note.trim() && { note: note.trim() }),
       items: lines.map((l) => ({
@@ -91,12 +92,13 @@ function Order({ id }: { id: number }) {
         </p>
       )}
       <ErrorBox error={send.error} />
-      {send.snap && !send.pending && (
+      {send.unresolved && !send.pending && (
         <div className="notice">
           Chưa rõ kết quả. Giỏ đã khóa để tránh gọi trùng.{' '}
           <button className="wide" onClick={submit}>
             Gửi lại đúng lượt này
           </button>
+          <button onClick={() => nav(target)}>Kiểm tra phiên</button>
         </div>
       )}
       {!cart ? (
@@ -153,7 +155,7 @@ function Order({ id }: { id: number }) {
       ) : (
         <>
           <div className="row">
-            <button disabled={!!send.snap} onClick={() => show(false)}>
+            <button disabled={!!send.unresolved} onClick={() => show(false)}>
               ‹ Thực đơn
             </button>
             <small>
@@ -206,7 +208,7 @@ function Order({ id }: { id: number }) {
                 </button>
               </div>
               {l.note.trim().length > 200 && <small className="invalid">Ghi chú tối đa 200 ký tự.</small>}
-              {session && !send.snap && invalid(l) && (
+              {session && !send.unresolved && invalid(l) && (
                 <small className="invalid">Món đã hết hoặc đổi giá. Bỏ dòng này rồi chọn lại.</small>
               )}
             </section>

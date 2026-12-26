@@ -4,19 +4,49 @@
  * - Chuẩn hóa lỗi về ApiError { status, code, message } theo mục 5.2.
  * - VITE_USE_MOCK=true → chạy bằng MockServer in-memory (không cần BE).
  */
-import type { ApiErrorBody, ErrorCode, Role } from '../contract';
+import {
+  ERROR_HTTP_STATUS,
+  errorCategory,
+  isOutcomeUnknown,
+  type AnyErrorCode,
+  type ApiErrorBody,
+  type ErrorCategory,
+  type Role,
+} from '../contract';
 import { MockServer } from '../../mock/mockServer';
 import { getCurrentRole } from './session';
 
+/**
+ * Lỗi chuẩn hóa của lớp API (C10). `category`:
+ *  - BUSINESS: máy chủ trả mã nghiệp vụ trong catalog, chắc chắn KHÔNG ghi dữ liệu.
+ *  - INFRASTRUCTURE: 5xx (INTERNAL_ERROR, SERVICE_UNAVAILABLE, NOT_IMPLEMENTED) hoặc endpoint không có.
+ *  - CLIENT: NETWORK_ERROR / REQUEST_TIMEOUT / INVALID_RESPONSE — sinh ở trình duyệt, không có phản hồi hợp lệ.
+ * `outcomeUnknown`: không biết máy chủ đã ghi hay chưa → giữ Idempotency-Key + payload để retry.
+ */
 export class ApiError extends Error {
   constructor(
     public status: number,
-    public code: ErrorCode | 'NETWORK_ERROR' | 'UNKNOWN_ERROR',
+    public code: AnyErrorCode,
     message: string,
   ) {
     super(message);
     this.name = 'ApiError';
   }
+  get category(): ErrorCategory {
+    return errorCategory(this.code);
+  }
+  get outcomeUnknown(): boolean {
+    return isOutcomeUnknown(this.code);
+  }
+}
+
+const KNOWN_SERVER_CODES = new Set(Object.keys(ERROR_HTTP_STATUS));
+
+/** Phản hồi lỗi không có body { error } hợp lệ (vd. proxy Vite 502 khi BE tắt) → mã theo HTTP status */
+function codeForBareStatus(status: number): AnyErrorCode {
+  if (status === 502 || status === 503 || status === 504) return 'SERVICE_UNAVAILABLE';
+  if (status >= 500) return 'INTERNAL_ERROR';
+  return 'INVALID_RESPONSE';
 }
 
 export interface RequestOptions {
@@ -39,7 +69,7 @@ const env = (import.meta as unknown as { env?: Record<string, string | undefined
 export const API_BASE = env.VITE_API_BASE_URL ?? '/api/v1';
 
 /**
- * Thời gian chờ tối đa 1 request. Hết giờ → NETWORK_ERROR (không phải AbortError) để
+ * Thời gian chờ tối đa 1 request. Hết giờ → REQUEST_TIMEOUT (không phải AbortError) để
  * useIdempotentAction GIỮ key và người dùng retry an toàn (CONTRACT §14).
  */
 export const REQUEST_TIMEOUT_MS = Number(env.VITE_REQUEST_TIMEOUT_MS ?? 10_000);
@@ -77,7 +107,7 @@ export const fetchTransport: Transport = async (method, path, headers, body, sig
     return { status: res.status, body: parseJsonSafe(text) };
   } catch (e) {
     if (timedOut) {
-      throw new ApiError(0, 'NETWORK_ERROR', 'Máy chủ phản hồi quá lâu, vui lòng thử lại');
+      throw new ApiError(0, 'REQUEST_TIMEOUT', 'Máy chủ phản hồi quá lâu, vui lòng thử lại');
     }
     if ((e as Error).name === 'AbortError') throw e;
     throw new ApiError(0, 'NETWORK_ERROR', 'Không kết nối được máy chủ (kiểm tra Wi-Fi / IP laptop)');
@@ -105,14 +135,17 @@ export async function request<T>(method: string, path: string, opts: RequestOpti
   if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey;
   const res = await transport(method, `/api/v1${path}`, headers, opts.body, opts.signal);
   if (res.status >= 400) {
-    const e = (res.body as ApiErrorBody | null)?.error;
-    throw new ApiError(res.status, e?.code ?? 'UNKNOWN_ERROR', e?.message ?? `HTTP ${res.status}`);
+    const e = (res.body as Partial<ApiErrorBody> | null)?.error;
+    if (e && typeof e.code === 'string' && KNOWN_SERVER_CODES.has(e.code) && ERROR_HTTP_STATUS[e.code] === res.status && typeof e.message === 'string') {
+      throw new ApiError(res.status, e.code, e.message || `HTTP ${res.status}`);
+    }
+    throw new ApiError(res.status, codeForBareStatus(res.status), `Máy chủ trả HTTP ${res.status} không đúng định dạng lỗi`);
   }
   // Thành công phải đúng wrapper { data } (CONTRACT §10); nếu không, báo lỗi rõ thay vì để màn hình đọc undefined.
-  if (typeof res.body !== 'object' || res.body === null || !('data' in res.body) || res.body.data == null) {
+  if (typeof res.body !== 'object' || res.body === null || !('data' in res.body) || res.body.data == null || 'error' in res.body) {
     throw new ApiError(
       res.status,
-      'UNKNOWN_ERROR',
+      'INVALID_RESPONSE',
       `Phản hồi HTTP ${res.status} không đúng định dạng { data }`,
     );
   }
@@ -143,7 +176,7 @@ export async function request<T>(method: string, path: string, opts: RequestOpti
         !!d.payment.id &&
         d.payment.method === (opts.body as { method: string }).method;
     if (res.status !== 201 || !valid)
-      throw new ApiError(0, 'UNKNOWN_ERROR', 'Chưa xác minh được kết quả gửi.');
+      throw new ApiError(0, 'INVALID_RESPONSE', 'Chưa xác minh được kết quả gửi.');
   }
   return res.body as T;
 }
