@@ -19,24 +19,34 @@ export interface IdempotencyScope {
   requestHash: string;
 }
 
+/** Response đúng như gửi qua HTTP — route trả thẳng `statusCode` + `body`, không bọc `{ data }` thêm (INT-02) */
+export interface WireResponse<T> {
+  statusCode: number;
+  body: { data: T };
+}
+
 export function idempotencyScope(route: string, sessionId: number, key: string, normalizedPayload: unknown): IdempotencyScope {
   return { route, sessionId, key, requestHash: hashIdempotencyPayload(normalizedPayload) };
 }
 
 /**
- * Bước 5 thứ tự lỗi §12: trùng key + trùng hash → trả body cũ (replay 201);
+ * Bước 5 thứ tự lỗi §12: trùng key + trùng hash → trả nguyên status + body đã lưu;
  * trùng key + khác hash → 409 IDEMPOTENCY_KEY_CONFLICT; chưa có → undefined.
  */
-export async function findReplay<T>(tx: AppTransaction, scope: IdempotencyScope): Promise<T | undefined> {
+export async function findReplay<T>(tx: AppTransaction, scope: IdempotencyScope): Promise<WireResponse<T> | undefined> {
   const rec = await findIdempotencyRecord(tx, scope.route, scope.sessionId, scope.key);
   if (!rec) return undefined;
   if (rec.requestHash !== scope.requestHash) {
     throw new AppError('IDEMPOTENCY_KEY_CONFLICT', 'Idempotency-Key đã dùng cho một yêu cầu có nội dung khác');
   }
-  return rec.responseBody as T;
+  const raw = rec.responseBody;
+  const body = (raw !== null && typeof raw === 'object' && 'data' in raw ? raw : { data: raw }) as { data: T };
+  return { statusCode: rec.statusCode, body };
 }
 
-/** Lưu kết quả THÀNH CÔNG trong cùng transaction (không lưu response lỗi) */
-export async function saveReplay(tx: AppTransaction, scope: IdempotencyScope, body: unknown) {
-  await insertIdempotencyRecord(tx, { ...scope, statusCode: 201, body });
+/** Lưu kết quả THÀNH CÔNG trong cùng transaction (không lưu response lỗi) và trả lại chính response đó */
+export async function saveReplay<T>(tx: AppTransaction, scope: IdempotencyScope, data: T): Promise<WireResponse<T>> {
+  const response: WireResponse<T> = { statusCode: 201, body: { data } };
+  await insertIdempotencyRecord(tx, { ...scope, ...response });
+  return response;
 }

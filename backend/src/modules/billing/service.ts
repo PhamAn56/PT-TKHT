@@ -2,7 +2,7 @@
  * MODULE 04 — billing · Business Service (owner: TV3 — Huy · reviewer: TV4 — Việt)
  * API-08, API-09, API-10, API-11 · UC-06, UC-06a, UC-07
  */
-import { withSessionLock, type AppDatabase } from '../../db/index.js';
+import { withReadSnapshot, withSessionLock } from '../../db/index.js';
 import {
   calcGrandTotal,
   countPendingItems,
@@ -22,7 +22,7 @@ export const PAYMENT_UNIQUE_CONSTRAINT = 'payments_session_id_unique';
 
 const notFound = (id: number) => new AppError('SESSION_NOT_FOUND', `Không tìm thấy phiên #${id}`);
 
-export function createBillingService(db: AppDatabase): BillingService {
+export function createBillingService(): BillingService {
   return {
     // API-08 — OPEN → pending = 0 → served > 0
     async requestBill(sessionId): Promise<DiningSessionDto> {
@@ -39,11 +39,13 @@ export function createBillingService(db: AppDatabase): BillingService {
       });
     },
 
-    // API-09 — liệt kê mọi dòng; chỉ SERVED billable (kể cả giá 0đ)
+    // API-09 — liệt kê mọi dòng; chỉ SERVED billable (kể cả giá 0đ). Đọc chung 1 snapshot (INT-12)
     async getBill(sessionId): Promise<BillDto> {
-      const row = await findSessionWithTable(db, sessionId);
-      if (!row) throw notFound(sessionId);
-      const items = await findItemsBySession(db, sessionId);
+      const { row, items } = await withReadSnapshot(async (tx) => {
+        const found = await findSessionWithTable(tx, sessionId);
+        if (!found) throw notFound(sessionId);
+        return { row: found, items: await findItemsBySession(tx, sessionId) };
+      });
       const total = calcGrandTotal(items);
       return {
         sessionId,
@@ -98,8 +100,7 @@ export function createBillingService(db: AppDatabase): BillingService {
           });
           const closed = await updateSessionStatus(tx, sessionId, 'CLOSED', payment.paidAt);
           const out: Out = { payment: toPaymentDto(payment), session: toSessionDto(closed) };
-          await saveReplay(tx, scope, out);
-          return out;
+          return saveReplay(tx, scope, out);
         });
       } catch (e) {
         // Lưới an toàn: nếu vẫn đụng UNIQUE(session_id) thì trả đúng mã hợp đồng, transaction đã rollback

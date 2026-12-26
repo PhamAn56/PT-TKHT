@@ -76,7 +76,7 @@ describe('HTTP contract layer', () => {
     expect([a.status, b.status, c.status]).toEqual([400, 400, 400]);
   });
 
-  it('request hợp lệ trên cả 4 module → 501 NOT_IMPLEMENTED cho tới khi TV4 cắm service thật', async () => {
+  it('request hợp lệ trên cả 4 module → 501 NOT_IMPLEMENTED khi chạy scaffold không có DATABASE_URL', async () => {
     const r1 = await request(app).get('/api/v1/tables').set('X-Role', 'WAITER');
     const r2 = await request(app).get('/api/v1/menu-items').set('X-Role', 'WAITER');
     const r3 = await request(app).get('/api/v1/order-items').set('X-Role', 'MANAGER');
