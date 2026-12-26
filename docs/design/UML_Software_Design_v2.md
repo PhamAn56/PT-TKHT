@@ -2,7 +2,7 @@
 
 - **Chủ sở hữu kỹ thuật:** TV3 — Huy (đồng rà soát TV1 — An & TV4 — Việt)
 - **Nguồn chuẩn:** [CONTRACT.md](../../CONTRACT.md) (`v2.1` + `CR-01..06`), [W4_Implementation_Baseline_v1.md](../W4_Implementation_Baseline_v1.md) (`v1.1`)
-- **Mốc đồng bộ mã nguồn:** `main` `1b450f4` + PR #14 (`feature/integration-fe-be` `19ccd3e`) + PR #13 (`feature/TV2-ui-4uc` `cd43cca`)
+- **Mốc đồng bộ mã nguồn:** `main` `761aa92` (đã tích hợp đầy đủ PR #13 `0c31781` / FE `6d6b308` kèm đối soát tươi `discardConfirmed()`, PR #11 `5aa707c` / QA, và PR #14 `761aa92` / BE + DB `ce65ba6`)
 - **Ghi chú thay thế:** Thay thế các sơ đồ scaffold cũ trên nhánh lịch sử `feature/TV3-04-sequence-architecture` (`d2ffcae`, vốn mô tả `501 NOT_IMPLEMENTED` / chưa có `withSessionLock` & `withReadSnapshot`). Không đưa mã mock cũ trở lại `main`.
 
 ---
