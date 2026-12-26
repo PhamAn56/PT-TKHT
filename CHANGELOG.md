@@ -2,6 +2,18 @@
 
 Mọi thay đổi đáng chú ý đối với hợp đồng hệ thống (`CONTRACT.md`) và nền tảng kỹ thuật của kho lưu trữ `PT-TKHT` được ghi nhận tại đây.
 
+## [CR-06 & W4–W5 Integration Control] — 2026-12-22
+
+> **Thẩm quyền:** TV1 (An — BA & Team Leader) phê duyệt `CR-06` và chốt quyết định tích hợp `INT-01..INT-12`; yêu cầu đồng thẩm định kỹ thuật từ TV3 (Huy) & TV4 (Việt) và đối chiếu QA từ TV5 (Đức Anh). Toàn bộ 18 mã lỗi nghiệp vụ, 11 endpoint, DTO, Enum, State Machine và công thức thanh toán của `CONTRACT v2.1` được **giữ nguyên 100%**.
+
+### Change Request `CR-06` — Error Category & Infrastructure/Client Error Codes (`INT-03`)
+- Bổ sung chính thức vào [CONTRACT.md §12](./CONTRACT.md#12-error-catalog--precedence) nhóm mã lỗi hạ tầng máy chủ (`ENDPOINT_NOT_FOUND` 404, `INTERNAL_ERROR` 500, `SERVICE_UNAVAILABLE` 503, `NOT_IMPLEMENTED` 501 chỉ cho scaffold) và nhóm mã lỗi chỉ phía Client (`NETWORK_ERROR`, `REQUEST_TIMEOUT`, `INVALID_RESPONSE`), đồng bộ 1:1 với `frontend/src/shared/contract.ts` và `backend/src/shared/contract.ts`.
+- Nghiêm cấm sử dụng mã hạ tầng/client thay cho lỗi tài nguyên `404 *_NOT_FOUND` hoặc lỗi nghiệp vụ `409`, và không lộ thông tin DB/stack trace/credential cho client.
+
+### Integration Conflict Decisions & Governance (`A-01`, `A-03`, `A-04`, `A-06..08`)
+- Cập nhật [docs/W4_Implementation_Baseline_v1.md](./docs/W4_Implementation_Baseline_v1.md) bổ sung bảng quyết định xung đột `INT-01..INT-12`, chuẩn hóa signature hook `useIdempotentAction(scope, send)` cho 5 file FE giao nhau (`INT-01`), bảng đối chiếu Activity/Use Case (`UC-01/02/04/07` lồng `UC-05/06`), Milestone Acceptance Tracker theo SHA thực tế (`main 7d2a2cf`) và khung chốt báo cáo bảo vệ.
+- Cập nhật [CONTRIBUTING.md](./CONTRIBUTING.md) đồng bộ với workflow CI 4 jobs (`Contract Check`, `Frontend Check`, `Backend Check`, `Database Check (PostgreSQL 16)` → `Merge Gate`), sửa quy ước tái sử dụng 1 nhánh/thành viên (`feature/TV2-ui-4uc`) và bổ sung chính sách bảo vệ nhánh `main` (`A-03`).
+
 ## [W4 Implementation Baseline v1.0] — 2026-12-18
 
 > **Lưu ý:** Toàn bộ hợp đồng nghiệp vụ & kỹ thuật trong `CONTRACT.md` (`v2.1` + `CR-01..05`) — bao gồm Business Rules, mã định danh (`UC`, `FR`, `BR`, `API`), 11 endpoint, DTO, Enum, Error Code, State Machine và công thức thanh toán — được **giữ nguyên không thay đổi**.

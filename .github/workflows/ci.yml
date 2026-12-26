@@ -29,6 +29,20 @@ jobs:
           node-version: '22'
       - name: Check shared frontend/backend contracts
         run: node scripts/check-contract.mjs
+      - name: Check unresolved Git merge conflict markers
+        run: |
+          set +e
+          git grep -nE '^(<<<<<<< |=======\r?$|>>>>>>> )' -- ':!.github/workflows/ci.yml'
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo '::error::Phát hiện Git merge conflict marker chưa được xử lý trong kho lưu trữ.'
+            exit 1
+          elif [ "$status" -ne 1 ]; then
+            echo "::error::Lỗi thực thi khi chạy git grep kiểm tra conflict markers (exit code: $status)."
+            exit "$status"
+          fi
+          echo 'Không phát hiện Git merge conflict marker.'
 
   frontend:
     name: Frontend Check

@@ -2,10 +2,10 @@
 
 - **Dự án:** Hệ thống Quản lý Nhà hàng Bia hơi — Vận hành bàn & Quy trình phục vụ (MVP)
 - **Owner:** TV1 – An (Team Leader / Business Analyst)
-- **Phiên bản Implementation Baseline:** `W4 Implementation Baseline v1.0` — 18/12/2026
-- **Hợp đồng nghiệp vụ & kỹ thuật hiện hành:** [CONTRACT.md](../CONTRACT.md) (`00_CONTRACT v2.1` + `CR-01..05` — **giữ nguyên, không thay đổi**)
+- **Phiên bản Implementation Baseline:** `W4 Implementation Baseline v1.1` — cập nhật tích hợp W4–W5 ngày 22/12/2026 (bảo toàn lịch sử v1.0 ngày 18/12/2026)
+- **Hợp đồng nghiệp vụ & kỹ thuật hiện hành:** [CONTRACT.md](../CONTRACT.md) (`00_CONTRACT v2.1` + `CR-01..06` — toàn bộ 18 mã lỗi nghiệp vụ, API, DTO, State Machine giữ nguyên)
 - **Tài liệu lịch sử tham chiếu:** [W2_W3_TEAM_Master_Baseline_v1.md](./W2_W3_TEAM_Master_Baseline_v1.md) (giữ nguyên để truy vết lịch sử)
-- **Trạng thái phê duyệt:** **Đề xuất chính thức của Team Leader — đang chờ 5/5 thành viên xác nhận đồng thuận trước khi đóng `W4C-TV1-01` và `W4C-TV1-02`.**
+- **Mốc SHA đối chiếu gần nhất:** `main` `7d2a2cf` (sau merge PR #9 và PR #10; CI `PR Quality Checks` xanh); `feature/TV2-ui-4uc` `771b48c` (chưa mở PR UI).
 
 > **Mục đích tài liệu:** Thống nhất phạm vi triển khai theo chiều sâu từ Tuần 4 trở đi, phân chia trách nhiệm rõ ràng giữa các thành viên (đặc biệt là ranh giới Backend giữa TV3 và TV4), lộ trình cuốn chiếu `M0–M5`, đặc tả chi tiết & Acceptance Criteria cho `UC-01`, và tiêu chuẩn Definition of Done để mọi thành viên và coding agent làm việc đồng bộ, không chồng chéo.
 
@@ -851,3 +851,328 @@ Một Use Case trọng tâm chỉ được đánh dấu **Done** khi đáp ứng
   3. Xác minh code Frontend thực tế của **TV2 (Thanh)** sau khi push lên remote branch (`W4C-TV2-01`).
   4. Đối chiếu mã `AF-xx` / `EF-xx` trong mục 6.4 với bộ mã ngoại lệ cũ của TV1 trước khi đưa vào báo cáo cuối kỳ.
   5. Chốt mốc thời gian (deadline) cụ thể cho từng milestone `M0–M5` sau khi nhóm thống nhất ngày bảo vệ.
+
+---
+
+## 9. Chốt Xung đột Tích hợp (`INT-01..INT-12`), `CR-06` & Điều phối FE–BE (`A-01`, `A-02`, `A-04`, `A-05`)
+
+> **Mốc đối chiếu thực tế:** `main` `7d2a2cf` (PR #9 và PR #10 đã merge ngày 21/12/2026, CI `PR Quality Checks` xanh trên `main`). Các phát hiện hậu merge dưới đây được lập để các owner xử lý bằng PR nhỏ trên nhánh đã phân công; TV1 không tự sửa code module của thành viên khác.
+
+### 9.1. Bảng quyết định xung đột tích hợp (`INT-01..INT-12`)
+
+| ID | Vấn đề / Rủi ro | Expected vs Actual trên `main` (`7d2a2cf`) | Quyết định chốt của Leader (TV1) | Owner / Reviewer | Trạng thái & Gate |
+|---|---|---|---|---|---|
+| `INT-01` | 5 file FE giao nhau giữa `main` (PR #10) và `feature/TV2-ui-4uc` (`771b48c`) | `main` dùng `useIdempotentAction(send)` (có `outcomeUnknown`, `usePolling` seq guard, không lưu `sessionStorage`); TV2 dùng `useIdempotentAction(scope, action)` (có `sessionStorage`, `UNKNOWN_ERROR` ngoài catalog) | Hợp nhất theo signature chuẩn §9.2: giữ UI mới của Thanh + `usePolling` seq guard & `errorCategory` của Huy + snapshot bền `sessionStorage` theo `scope`. Cấm `--ours`/`--theirs` nguyên file | Thanh + Huy / An | **Open** — Chặn PR UI |
+| `INT-02` | `idempotency_keys.response_body` lưu DTO thô vs wire wrapper | Expected (§6B.4/§6D.4): lưu wire wrapper `{ data: ... }` + `status_code` 201 và trả thẳng không double-wrap. Actual (`idempotent.ts:30-42`, `ordering/service.ts:89`, `billing/service.ts:101`): đang lưu DTO thô, route bọc `{ data }` (không bị double-wrap nhưng lệch spec và bỏ qua `rec.statusCode`) | Yêu cầu Huy + Việt chuẩn hóa lưu wire wrapper `{ data: ... }` và đọc lại `statusCode` khi replay, route không bọc hai lần | Huy + Việt / An | **Open (P1 hậu merge)** — Fix trước nghiệm thu M2/M4 |
+| `INT-03` | Mã lỗi hạ tầng/client trong `shared/contract.ts` chưa có trong `CONTRACT.md` | Actual: `contract.ts` đã có `ENDPOINT_NOT_FOUND`, `INTERNAL_ERROR`, `SERVICE_UNAVAILABLE` và `CLIENT_ERROR_CODES` | **Accepted `CR-06`:** Đã cập nhật `CONTRACT.md §12` và `CHANGELOG.md`; giữ nguyên 18 mã nghiệp vụ; xác minh đồng bộ FE/BE bằng `check-contract.mjs` | An / Huy + Việt + Đức Anh | **Updated (chờ review PR docs)** |
+| `INT-04` | Bàn giao quyền sở hữu Repository (`repository.ts`, `repository-common.ts`) | Audit `main`: không có nested tx, không import singleton `db` trong repo, lock `FOR UPDATE` đúng thứ tự; còn 2 ghi chú P2 (`updateSessionStatus` nhận `Q` thay vì `AppTransaction`; `withSessionLock` gọi `getDb()` thay vì `db` inject; API-11 dùng `new Date()`) | Việt chính thức tiếp quản `backend/src/modules/*/repository.ts` và `backend/src/shared/repository-common.ts` trên `feature/TV4-database-schema`; giữ hiện thực đúng, siết 2 điểm P2 khi thuận tiện | Việt / Huy | **In Review (P2)** |
+| `INT-05` | Tài liệu QA/RTM từ PR #9 còn thiếu `API-05` ở M1, thiếu cột AC, sai số mục AC `6/6B/6C` ở `TV5-04`, còn ghi `Blocked / 501` | Audit 5 file `TV5-*`: không có Pass giả, đã sửa `QA06=170k`, `0đ SERVED`, `API-08 W/M`; nhưng còn thiếu `API-05` ở M1, thiếu 9+ AC của M1, sai số mục AC ở `TV5-04`, lẫn M4/M5 (`TC-BILL-08A/08B`), `TV5-05` còn ghi `501` và `pagination` | Đức Anh cập nhật trên `feature/TV5_QA_BAO_CAO` theo danh sách lỗi mục 9.3, chuyển trạng thái `Blocked` → `Not Run` và chỉ ghi `Pass` khi có bằng chứng PG + SHA | Đức Anh / An | **Open (P0/P1 docs)** — Chặn nghiệm thu M1–M4 |
+| `INT-06` | Thiếu test rollback fault-injection giữa transaction và same-key concurrency | Audit `integration.db.test.ts`: đã có concurrent API-02, concurrent API-04/10 **khác key**, replay tuần tự; **thiếu** fault-injection rollback sau `insertOrder`/`insertPayment` và same-key concurrent `Promise.all` cho API-04/API-10 | Huy + Việt bổ sung test fault-injection rollback và same-key concurrency trên PostgreSQL 16 thật (không dùng mock hay lỗi validation trước tx) | Huy + Việt / Đức Anh | **Open (P1)** — Chặn nghiệm thu AC M2/M4 |
+| `INT-07` | Đồng bộ UML cũ với code `main` | Đã bổ sung 4 Activity Diagram chuẩn hóa trong §10; Sequence/Class/State/ERD cần đối chiếu lại `main 7d2a2cf` | Huy đồng bộ Sequence/Class/State (chỉ docs từ nhánh UML cũ, không ghi đè code); Việt đối chiếu ERD/Data Dictionary | An + Huy + Việt | **In Progress** — Chặn M5 |
+| `INT-08` | Cưỡng chế bảo vệ nhánh `main` (`A-03`) | `.github/workflows/ci.yml` có đủ 4 job + `Merge Gate` + kiểm conflict markers (`LF`/`CRLF`); đã bật Branch Protection trên `main` (`strict: true`, `Merge Gate`, `required_approving_review_count: 1`, `dismiss_stale_reviews: true`, `required_conversation_resolution: true`, `enforce_admins: true`, khóa force-push/deletion) | Duy trì cấu hình cưỡng chế trên `main`; kiểm tra CI trên HEAD mới nhất của từng PR và sau mỗi lần merge | An / Huy + Việt | **Enabled & Verified (23/12/2026)** |
+| `INT-09` | CI chạy `db:seed:qa` rồi chạy ngay `db:seed` làm ghi đè fixture QA trước khi kiểm tra | `ci.yml:125-130` chạy `db:seed:qa` → `db:seed` → `db:verify` | Việt + Đức Anh xác minh QA fixture (`QA01–QA09`) ngay sau `db:seed:qa` hoặc trên DB test riêng; không coi dữ liệu sau `db:seed` là QA fixture | Việt + Đức Anh / An | **Open (P1)** — Chặn chứng nhận fixture |
+| `INT-10` | Chưa chạy E2E 2 thiết bị cùng Wi-Fi trên UI cuối + BE/PG thật | `feature/TV2-ui-4uc` chưa merge vào `main`; chưa có số đo độ trễ đồng bộ 10 mẫu trên Wi-Fi | Sau khi PR UI (G3) merge, Đức Anh + Thanh + Huy chạy E2E 2 thiết bị thật (Mobile + Laptop), đo 10 mẫu min/avg/max | Đức Anh + Thanh + Huy / An | **Pending (sau G3)** — Chặn Done M1–M4 |
+| `INT-11` | Tài liệu cũ còn ghi `501 NOT_IMPLEMENTED` / TV4 làm Business Service | `main 7d2a2cf` đã dùng `createDbServices()` cho cả 4 module khi có `DATABASE_URL`; `TV5-03`/`TV5-05` vẫn còn mô tả cũ | Cập nhật trạng thái theo SHA thực tế (`7d2a2cf`), giữ lịch sử không xóa; mọi bản nghiệm thu không được còn `501` | Huy + Đức Anh + An | **In Progress** — Chặn release docs |
+| `INT-12` | Multi-query read (`API-01`, `API-05`, `API-09`) chạy autocommit riêng lẻ | Audit `main`: `API-05` (`tables/service.ts:62-69`) chạy 4 query riêng; `API-09` (`billing/service.ts:43-46`) chạy 2 query riêng; `API-01` chạy 2 query riêng — có rủi ro torn snapshot khi mutation đồng thời | Việt + Huy review & bọc read-only transaction `REPEATABLE READ` (không thêm lock ghi) cho `API-05`/`API-09` nếu cần và kiểm thử concurrent | Việt + Huy / An | **Open (P1 review)** — Review trước nghiệm thu |
+
+### 9.2. Quy chuẩn điều phối 5 file FE giao nhau & Hook `useIdempotentAction` (`A-04` / `INT-01`)
+
+5 file giao nhau giữa `main` (`7d2a2cf`) và `feature/TV2-ui-4uc` (`771b48c`):
+1. `frontend/src/shared/api/hooks.ts`
+2. `frontend/src/shared/api/http.ts`
+3. `frontend/src/shared/api/http.test.ts`
+4. `frontend/src/modules/ordering/MobileOrder.tsx`
+5. `frontend/src/modules/billing/AdminSession.tsx`
+
+**Signature chuẩn duy nhất cho `useIdempotentAction` (Thanh & Huy đồng thuận khi merge G3):**
+
+```ts
+useIdempotentAction<P, R>(
+  scope: string,
+  send: (key: string, payload: P) => Promise<R>
+)
+// Return: { run, pending, error, unresolved, discardConfirmed }
+```
+
+- **Quy tắc bắt buộc khi hợp nhất 3 file `frontend/src/shared/api/*`:**
+  - `scope` ổn định theo `apiBase + role + endpoint + sessionId`; lưu snapshot immutable `{ key, payload }` vào `sessionStorage` trước khi gửi (fallback `Map` in-memory nếu storage bị chặn), không lưu credential/key lên UI hay log công khai.
+  - Khóa double-click đồng bộ theo `scope` (ref / `inFlight` Set); khi `unresolved !== null`, khóa sửa giỏ hàng / phương thức thanh toán và retry **luôn dùng snapshot cũ**.
+  - Phân loại lỗi bằng `errorCategory` (`CR-06`): `NETWORK_ERROR`, `REQUEST_TIMEOUT`, `INVALID_RESPONSE`, `5xx` → giữ snapshot. Chỉ tự xóa snapshot trên `4xx` nghiệp vụ ở **lần gửi đầu tiên** chưa từng rơi vào trạng thái unknown; nếu đã từng unknown trước đó thì **không** tự xóa snapshot khi nhận `4xx`, buộc đối soát `API-05`/`API-09` hoặc người dùng gọi `discardConfirmed()`.
+  - Giữ `usePolling` của Huy (`latest` sequence guard + `AbortController` + dừng khi `document.hidden` + refresh ngay khi hiện lại/sau mutation, 3000ms).
+  - Thanh cập nhật callsites tại `MobileOrder.tsx` và `Session.tsx`/`AdminSession.tsx`; giữ toàn bộ giao diện mới và toàn bộ test có ý nghĩa (`hooks.test.ts`, `http.test.ts`, `retry.test.tsx`).
+
+### 9.3. Tóm tắt hạng mục cần khắc phục sau Audit QA/RTM (`A-05`)
+
+> **Cập nhật review PR #11 (`feature/TV5_QA_BAO_CAO`, HEAD `0bc73bec`, mở ngày 23/12/2026) — BLOCKED (`Request Changes`):**
+> - **Blocker P0:** `TV5-05_Khung_bao_cao.md` chứa **Git merge conflict markers chưa xử lý** (`<<<<<<<`, `=======`, `>>>>>>> e65becf...`), làm nhân đôi 119 dòng khung báo cáo W2/W3 cũ; nhánh chưa sync `origin/main` (`7d2a2cf`).
+> - **Blocker P1:** 4 file còn lại chỉ thay đổi ký tự xuống dòng (CRLF/LF), chưa sửa các mục `INT-05` bên dưới; mô tả PR để trống mẫu mặc định.
+
+Bàn giao cho TV5 (Đức Anh) xử lý trên `feature/TV5_QA_BAO_CAO`:
+1. **`TV5-03_Nghiem_thu_M1_UC01.md` (P0):** Bổ sung `API-05` + `M-02` vào phạm vi M1; bổ sung test phủ đủ 17 AC (`AC-01..AC-17`, đặc biệt `AC-03` `+07:00`, `AC-05` `BILLING`, `AC-06` `QA08`, `AC-09..13`, `AC-14` `BILL_REQUESTED`, `AC-17` `API-05`); bỏ ghi chú lỗi thời `501 NOT_IMPLEMENTED / Blocked`, chuyển `Not Run` cho tới khi chạy PG16 có SHA + log.
+2. **`TV5-02_Ma_tran_truy_vet_W4.md` (P0):** Thêm `API-05` vào M1/`UC-01`; thêm cột `Milestone` và `AC` đối chiếu đủ `AC-01..17`, `AC-02..06`; tách rạch ròi `UC-06` (`API-08/09`), `UC-07` (`API-09/10`), `UC-06a` M5 (`API-11`, `TC-BILL-08A/08B`); bỏ tham chiếu cũ `TC-BILL-04b`/`TC-BILL-08`; ghi rõ trạng thái `Planned/Pending` với các file `TC-B/C/D` chưa commit lên repo.
+3. **`TV5-04_Kich_ban_kiem_thu_tinh_tien_thanh_toan.md` (P1):** Sửa số mục AC bị lệch (`TC-BILL-06A/06B/07` → `6D` `AC-06.07/08/05`; `TC-BILL-10A` → `6D` `AC-06.13`; `TC-BILL-10B` → `6B` `AC-02.17`; `TC-BILL-11` → `6D` `AC-06.15`; `TC-BILL-09` → `AC-06.04`); gắn nhãn `[M5]` cho `TC-BILL-08A/08B`; bổ sung các AC M4 còn thiếu (`AC-05.06..07`, `AC-06.02..03`, `AC-06.06`, `AC-06.09..12`, `AC-06.14`, `AC-06.17..19`); đổi nhãn UI `"Đóng bàn trống"` → `"Đóng phiên không thanh toán"`; bỏ tham chiếu PDF ngoài repo.
+4. **`TV5-05_Khung_bao_cao.md` & `TV5-05_Kich_ban_demo_nghiem_thu.md` (P1/P2):** Bỏ `"BE scaffold 501"` và `"pagination"`; cập nhật đúng W4 Baseline (`7 UC lõi + UC-06a`, `TECH-01..06`, `Class Diagram`, tên file thực tế `TV5-02_Ma_tran_truy_vet_W4.md`, `TV5-03_Nghiem_thu_M1_UC01.md`, 15 TC `TV5-04`); sửa nhãn `"Đóng phiên không thanh toán"` tại `DEMO-13` và gắn tag M5 cho `DEMO-05/06/13`.
+
+---
+
+## 10. Sơ đồ Activity / Swimlane 4 UC Trọng tâm & Bảng đối chiếu (`A-06`)
+
+> Nguồn editable bằng Mermaid khớp 100% [CONTRACT.md](../CONTRACT.md): chỉ 2 role kỹ thuật `WAITER` và `MANAGER` (không vẽ actor Bếp riêng, không vẽ cổng thanh toán QR, không tạo trạng thái ngoài Contract). `UC-05` được lồng trong `AD-04`; `UC-06` được lồng trong `AD-07`. Mọi nhánh ngoại lệ, replay, timeout (`outcomeUnknown`) và điểm kết thúc đều được đóng kín.
+
+### 10.1. `AD-01` — Xem sơ đồ bàn & Mở bàn (`UC-01` · M1)
+
+```mermaid
+flowchart TD
+  subgraph WAITER["WAITER (Mobile M-01 / M-02)"]
+    A1(["Bắt đầu UC-01 (WAITER)"]) --> A2["Gọi API-01 GET /tables (poll 3s)"]
+    A2 --> A3{"Chọn bàn AVAILABLE?"}
+    A3 -- "Không (OCCUPIED / BILLING)" --> A4["Điều hướng sang M-02 gọi API-05 xem phiên hiện có"]
+    A4 --> AEND(["Kết thúc UC-01"])
+    A3 -- "Có" --> A5["Nhập guestCount (1..50, mặc định 1) & note (<=200)"]
+    A5 --> A6["Khóa nút in-flight, gửi API-02 POST /tables/{tableId}/dining-sessions"]
+  end
+
+  subgraph BE["Backend Service & PostgreSQL 16"]
+    A6 --> B1{"X-Role = WAITER?"}
+    B1 -- "Sai / Thiếu" --> E1["403 ROLE_REQUIRED / FORBIDDEN_ROLE"]
+    B1 -- "Đúng" --> B2{"Validate tableId, guestCount, note?"}
+    B2 -- "Lỗi" --> E2["400 VALIDATION_ERROR"]
+    B2 -- "Hợp lệ" --> B3{"Bàn tồn tại?"}
+    B3 -- "Không" --> E3["404 TABLE_NOT_FOUND"]
+    B3 -- "Có" --> B4["INSERT dining_sessions (status=OPEN)\nPartial unique index WHERE status <> CLOSED"]
+    B4 --> B5{"Vi phạm unique 23505?"}
+    B5 -- "Có" --> E4["409 SESSION_ALREADY_ACTIVE"]
+    B5 -- "Không" --> B6["201 { data: DiningSessionDto }"]
+  end
+
+  subgraph MGR["MANAGER (Desktop D-01 / D-03 — Luồng xem bàn độc lập)"]
+    M0(["Bắt đầu UC-01 (MANAGER)"]) --> M1["Gọi API-01 GET /tables (poll 3s)\nXem trạng thái dẫn xuất (không có nút mở bàn)"]
+    M1 --> M2{"Chọn bàn có phiên active\n(OCCUPIED / BILLING)?"}
+    M2 -- "Có" --> M3["Điều hướng sang D-03 gọi API-05 xem chi tiết phiên"]
+    M2 -- "Không (chỉ quan sát)" --> MEND(["Kết thúc xem bàn (MANAGER)"])
+    M3 --> MEND
+  end
+
+  B6 -. "Poll 3s cập nhật OCCUPIED" .-> M1
+  A6 -. "Timeout / Mất mạng / 5xx\n(API-02 không có Idempotency-Key)" .-> T1["Không tự retry mù; refresh API-01 đối soát bàn"]
+  T1 --> A2
+  E1 & E2 & E3 & E4 --> AERR["Hiển thị lỗi, mở khóa nút & refresh API-01"]
+  AERR --> AEND
+  B6 --> A7["Chuyển sang M-02 gọi API-05 xác nhận chi tiết phiên"]
+  A7 --> AEND
+```
+
+### 10.2. `AD-02` — Gọi món lần đầu & Gọi thêm (`UC-02` · M2)
+
+```mermaid
+flowchart TD
+  subgraph WAITER["WAITER (Mobile M-03)"]
+    O1(["Bắt đầu UC-02 từ phiên OPEN"]) --> O2["Gọi API-03 GET /menu-items"]
+    O2 --> O3["Chọn 1..30 dòng (qty 1..99, note <=200)\nKhóa món isAvailable=false"]
+    O3 --> O4["useIdempotentAction chụp snapshot (Idempotency-Key + payload)\nLưu sessionStorage theo scope, khóa nút gửi"]
+    O4 --> O5["Gửi API-04 POST /dining-sessions/{id}/orders"]
+  end
+
+  subgraph BE["Backend Service & PostgreSQL 16"]
+    O5 --> C1{"X-Role=WAITER & Idempotency-Key & Zod?"}
+    C1 -- "Lỗi" --> OE1["403 / 400 IDEMPOTENCY_KEY_REQUIRED / VALIDATION_ERROR"]
+    C1 -- "Hợp lệ" --> C2["BEGIN TX + SELECT dining_sessions FOR UPDATE"]
+    C2 --> C3{"Check idempotency_keys (route, sessionId, key)?"}
+    C3 -- "Trùng key + trùng hash" --> R1["201 Replay kết quả cũ (kể cả CLOSED)"]
+    C3 -- "Trùng key + khác hash" --> OE2["409 IDEMPOTENCY_KEY_CONFLICT"]
+    C3 -- "Chưa có" --> C4{"Session tồn tại? MenuItem tồn tại?"}
+    C4 -- "Không" --> OE3["404 SESSION_NOT_FOUND / MENU_ITEM_NOT_FOUND"]
+    C4 -- "Có" --> C5{"Session = OPEN & mọi món isAvailable=true?"}
+    C5 -- "Không" --> OE4["409 SESSION_NOT_OPEN / MENU_ITEM_UNAVAILABLE"]
+    C5 -- "Có" --> C6{"Tổng lịch sử + Order mới <= MAX_INT32?"}
+    C6 -- "Vượt" --> OE5["400 VALIDATION_ERROR (overflow)"]
+    C6 -- "Đạt" --> C7["Tính roundNumber = max + 1; snapshot unit_price\nINSERT orders + order_items + idempotency_keys"]
+    C7 --> C8{"Ghi DB thành công?"}
+    C8 -- "Lỗi DB / Constraint" --> RB1["ROLLBACK toàn bộ transaction\n500 / 503 (không lưu replay)"]
+    C8 -- "Thành công" --> C9["COMMIT → 201 { data: OrderDto }"]
+  end
+
+  C9 & R1 --> OOK["Xóa snapshot scope, mở khóa nút, refresh API-05 trên M-02"]
+  OOK --> OEND(["Kết thúc UC-02"])
+
+  O5 -. "Timeout / Mất mạng / 5xx / Invalid Response" .-> OUNK["outcomeUnknown = true\nGiữ nguyên snapshot (key + payload), khóa sửa giỏ"]
+  RB1 --> OUNK
+  OUNK --> OACT{"Người dùng chọn hành động?"}
+  OACT -- "Thử lại an toàn" --> O5
+  OACT -- "Đối soát API-05 & xác nhận bỏ" --> ODIS["discardConfirmed() xóa snapshot"]
+  ODIS --> OEND
+
+  OE1 & OE2 & OE3 & OE4 & OE5 --> O4XX{"Trước đó đã từng outcomeUnknown?"}
+  O4XX -- "Chưa (4xx chắc chắn lần gửi đầu)" --> OCLR["Xóa snapshot, hiển thị lỗi để WAITER sửa hoặc dừng"]
+  OCLR --> OEND
+  O4XX -- "Có (4xx sau unknown)" --> OKEEP["Giữ snapshot, yêu cầu refresh API-05 đối soát\nChỉ bỏ qua discardConfirmed()"]
+  OKEEP --> OACT
+```
+
+### 10.3. `AD-04` — Chế biến, Báo hết món (`UC-04`) & Xác nhận phục vụ (`UC-05` · M3)
+
+```mermaid
+flowchart TD
+  subgraph MGR["MANAGER (Desktop D-02 — Mô phỏng Bếp/Quầy bia)"]
+    K1(["Bắt đầu UC-04"]) --> K2["Poll API-06 GET /order-items (mặc định NEW,PREPARING,READY; sort orderedAt ASC, id ASC)"]
+    K2 --> K3{"Chọn thao tác món (khóa nút in-flight)"}
+    K3 -- "Bắt đầu làm" --> K4["API-07 PATCH: NEW -> PREPARING"]
+    K3 -- "Hoàn tất" --> K5["API-07 PATCH: PREPARING -> READY"]
+    K3 -- "Báo hết món" --> K6["Nhập rejectReason (1..200 sau trim)\nAPI-07 PATCH: NEW/PREPARING -> REJECTED"]
+  end
+
+  subgraph BE["Backend Service & PostgreSQL 16"]
+    K4 & K5 & K6 & W3 --> S1{"X-Role & Validate body / rejectReason?"}
+    S1 -- "Lỗi" --> SE1["403 ROLE_REQUIRED / 400 VALIDATION_ERROR"]
+    S1 -- "Hợp lệ" --> S2["Tìm item → BEGIN TX\nLOCK dining_sessions FOR UPDATE → LOCK order_item FOR UPDATE"]
+    S2 --> S3{"Item tồn tại?"}
+    S3 -- "Không" --> SE2["404 ORDER_ITEM_NOT_FOUND"]
+    S3 -- "Có" --> S4{"Session = OPEN?"}
+    S4 -- "Không" --> SE3["409 SESSION_NOT_OPEN"]
+    S4 -- "Có" --> S5{"Transition hợp lệ trong 6 cặp chuẩn?"}
+    S5 -- "Không" --> SE4["409 INVALID_STATUS_TRANSITION"]
+    S5 -- "Có" --> S6{"Role khớp cặp chuyển?"}
+    S6 -- "Không" --> SE5["403 FORBIDDEN_ROLE"]
+    S6 -- "Có" --> S7["UPDATE order_items.status (không đổi menu_items.is_available)"]
+    S7 --> S7OK{"Ghi DB thành công?"}
+    S7OK -- "Lỗi DB / Constraint" --> SRB["ROLLBACK toàn bộ transaction\n500 / 503 (giữ nguyên trạng thái cũ)"]
+    S7OK -- "Thành công" --> S8["COMMIT → 200 { data: OrderItemDto }"]
+  end
+
+  subgraph WAITER["WAITER (Mobile M-02 — UC-05 hỗ trợ bắt buộc)"]
+    S8 --> SSTATE{"Phân loại trạng thái mới của dòng món?"}
+    SSTATE -- "Đang chế biến (PREPARING)" --> K2
+    SSTATE -- "Chờ phục vụ (READY)" --> W1["M-02 poll API-05 thấy món READY"]
+    W1 --> W3["Khóa nút in-flight, xác nhận mang đủ quantity\nAPI-07 PATCH: READY -> SERVED"]
+    SSTATE -- "Trạng thái kết thúc (SERVED / REJECTED)" --> WEND(["Cập nhật tiến độ / rejectReason / servedTotal & kết thúc vòng UC-04/05"])
+  end
+
+  K4 & K5 & K6 & W3 -. "Timeout / Mất mạng / 5xx\n(API-07 không có Idempotency-Key)" .-> ST1["Không tự retry mù; refresh API-06 / API-05 đối soát trạng thái mới"]
+  SRB --> ST1
+  SE1 & SE2 & SE3 & SE4 & SE5 --> SERR["Hiển thị lỗi (stale state / sai role / phiên đóng) & refresh API-06 / API-05"]
+  ST1 & SERR --> WEND
+```
+
+### 10.4. `AD-07` — Yêu cầu tính tiền (`UC-06`) & Xác nhận thanh toán, Đóng bàn (`UC-07` · M4)
+
+```mermaid
+flowchart TD
+  subgraph REQ["WAITER / MANAGER (M-02 hoặc D-03 — UC-06 hỗ trợ bắt buộc)"]
+    P1(["Bắt đầu UC-06 / UC-07"]) --> P2["Gọi API-05 & API-09 xem chi tiết & phiếu tính tiền\n(billable = SERVED, discount=0, vat=0)"]
+    P2 --> PCHK{"Phiên đã BILL_REQUESTED?"}
+    PCHK -- "Chưa (OPEN)" --> P3["Khóa nút in-flight, gửi API-08 POST /dining-sessions/{id}/bill-request"]
+    PCHK -- "Đã BILL_REQUESTED (MANAGER trên D-03)" --> P4
+  end
+
+  subgraph BE8["Backend & PG16 (API-08)"]
+    P3 --> G1{"X-Role & Validate sessionId?"}
+    G1 -- "Lỗi" --> GE0["403 / 400 VALIDATION_ERROR"]
+    G1 -- "Hợp lệ" --> G2["BEGIN TX + LOCK dining_sessions FOR UPDATE"]
+    G2 --> G3{"Session tồn tại?"}
+    G3 -- "Không" --> GE1["404 SESSION_NOT_FOUND"]
+    G3 -- "Có" --> G4{"OPEN & pendingCount=0 & servedCount>0?"}
+    G4 -- "Không" --> GE2["409 SESSION_NOT_OPEN / ITEMS_NOT_SERVED / SESSION_EMPTY"]
+    G4 -- "Đạt (kể cả món SERVED 0đ)" --> G5["UPDATE status = BILL_REQUESTED"]
+    G5 --> G5OK{"Ghi DB thành công?"}
+    G5OK -- "Lỗi DB" --> GRB["ROLLBACK → 500 / 503"]
+    G5OK -- "Thành công" --> G6["COMMIT → 200 { data: DiningSessionDto }"]
+  end
+
+  P3 -. "Timeout / Mất mạng / 5xx (API-08)" .-> GT1["Không tự retry mù; refresh API-05 đối soát trạng thái phiên"]
+  GRB --> GT1
+  GE0 & GE1 & GE2 & GT1 --> GERR["Hiển thị lỗi / trạng thái thực tế"]
+  GERR --> PEND(["Kết thúc UC-06 / UC-07"])
+
+  subgraph PAY["MANAGER (Desktop D-03 — Mô phỏng Thu ngân · UC-07)"]
+    G6 --> P4["Phiên ở BILL_REQUESTED (qua poll API-05/09 hoặc vừa chuyển)\nChọn CASH hoặc TRANSFER (xác nhận thủ công)"]
+    P4 --> P5["useIdempotentAction chụp snapshot (Idempotency-Key + method)\nLưu sessionStorage theo scope, khóa đổi phương thức"]
+    P5 --> P6["Gửi API-10 POST /dining-sessions/{id}/payments"]
+  end
+
+  subgraph BE10["Backend & PG16 (API-10)"]
+    P6 --> X1{"X-Role=MANAGER & Idempotency-Key & Zod?"}
+    X1 -- "Lỗi" --> XE1["403 / 400 IDEMPOTENCY_KEY_REQUIRED / VALIDATION_ERROR"]
+    X1 -- "Hợp lệ" --> X2["BEGIN TX + LOCK dining_sessions FOR UPDATE"]
+    X2 --> X3{"Check idempotency_keys (route, sessionId, key)?"}
+    X3 -- "Trùng key + trùng hash" --> XR1["201 Replay { payment, session } (kể cả CLOSED)"]
+    X3 -- "Trùng key + khác hash" --> XE2["409 IDEMPOTENCY_KEY_CONFLICT"]
+    X3 -- "Chưa có" --> X4{"Session tồn tại?"}
+    X4 -- "Không" --> XE3["404 SESSION_NOT_FOUND"]
+    X4 -- "Có" --> X5{"Chưa Payment & BILL_REQUESTED & pending=0 & served>0?"}
+    X5 -- "Không" --> XE4["409 PAYMENT_ALREADY_EXISTS / SESSION_NOT_BILL_REQUESTED / ITEMS_NOT_SERVED / SESSION_EMPTY"]
+    X5 -- "Đạt" --> X6["BE tự tính totalAmount = SUM(SERVED)\nINSERT payments (PAID) + UPDATE session CLOSED & closed_at\n+ INSERT idempotency_keys"]
+    X6 --> X7{"Ghi DB thành công?"}
+    X7 -- "Lỗi DB / Constraint" --> XRB["ROLLBACK toàn bộ transaction\n500 / 503 (không lưu replay)"]
+    X7 -- "Thành công" --> X8["COMMIT → 201 { data: { payment, session } }"]
+  end
+
+  X8 & XR1 --> POK["Xóa snapshot scope; M-01 & D-01 poll API-01 thấy bàn AVAILABLE\nGiữ nguyên lịch sử phiên cũ"]
+  POK --> PEND
+
+  P6 -. "Timeout / Mất mạng / 5xx / Invalid Response" .-> PUNK["outcomeUnknown = true\nGiữ nguyên snapshot (key + method), khóa đổi CASH/TRANSFER"]
+  XRB --> PUNK
+  PUNK --> PACT{"Người dùng chọn hành động?"}
+  PACT -- "Thử lại an toàn đúng key + method" --> P6
+  PACT -- "Đối soát API-05/09 & xác nhận bỏ" --> PDIS["discardConfirmed() xóa snapshot"]
+  PDIS --> PEND
+
+  XE1 & XE2 & XE3 & XE4 --> P4XX{"Trước đó đã từng outcomeUnknown?"}
+  P4XX -- "Chưa (4xx chắc chắn lần gửi đầu)" --> PCLR["Xóa snapshot, hiển thị lỗi & refresh API-05/09"]
+  PCLR --> PEND
+  P4XX -- "Có (4xx sau unknown)" --> PKEEP["Giữ snapshot, yêu cầu refresh API-05/09 đối soát\nChỉ bỏ qua discardConfirmed()"]
+  PKEEP --> PACT
+```
+
+### 10.5. Bảng đối chiếu `UC → AD → SD → FR/BR/DEC/EX → AC → API → Screen`
+
+> Giữ nguyên hệ mã `SD-01..SD-04` từ [W2_W3_TEAM_Master_Baseline_v1.md](./W2_W3_TEAM_Master_Baseline_v1.md) (`SD-01` = `UC-01/02`; `SD-02` = `UC-03/04/05`; `SD-03` = `UC-06/07`; `SD-04` = `UC-06a`) và đối chiếu 1:1 bộ mã `FR/BR/DEC/EX` đã chốt tại `§6–§6D`.
+
+| UC | Milestone | Activity | Sequence (Master Baseline) | FR / BR / DEC / EX (khớp §6–§6D) | Acceptance Criteria | APIs | Màn hình | Trạng thái đồng bộ UML |
+|---|---|---|---|---|---|---|---|---|
+| `UC-01` | M1 | `AD-01` (§10.1) | `SD-01` | `FR-01`, `FR-02` (`FR-13`); `BR-01`, `BR-02`, `BR-03`, `BR-12`; `DEC-01`, `DEC-06`; `EX-01`, `EX-03`, `EX-10a..c` | `AC-01..AC-17` (§6.6) | `API-01, 02, 05` | `M-01`, `D-01`, `M-02` *(và `D-03`)* | `AD-01` đã chốt; `SD-01` đồng bộ ở G6 |
+| `UC-02` | M2 | `AD-02` (§10.2) | `SD-01` | `FR-03`, `FR-04`, `FR-05`, `FR-14` (`FR-13`); `BR-02`, `BR-04`, `BR-05`, `BR-12`; `DEC-02`, `DEC-06`; `EX-02`, `EX-03`, `EX-04a`, `EX-09a..e`, `EX-10a..c` | `AC-02.01..AC-02.21` (§6B.6; `02.17` liên M4/M5) | `API-03, 04` *(hỗ trợ `API-05`)* | `M-03`, `M-02`, `D-02`, `D-03` | `AD-02` đã chốt; `SD-01` đồng bộ ở G6 |
+| `UC-04` | M3 | `AD-04` (§10.3) | `SD-02` | `FR-05`, `FR-06`, `FR-14` (`FR-13`); `BR-06`, `BR-08`, `BR-12`; `DEC-03`, `DEC-04`, `DEC-06`; `EX-03`, `EX-04b`, `EX-06`, `EX-10a..c` | `AC-03.01..12` (§6C.6) | `API-06, 07` | `D-02` *(phản ánh `M-02`, `D-03`)* | `AD-04` đã chốt; `SD-02` & State đồng bộ ở G6 |
+| `UC-05` | M3 *(hỗ trợ)* | Lồng `AD-04` (§10.3) | `SD-02` | `FR-07`, `FR-08` (`FR-13`); `BR-06`, `BR-07`, `BR-09`, `BR-12`; `DEC-03`, `DEC-04`, `DEC-06`; `EX-03`, `EX-06`, `EX-10a..c` | `AC-04.01..06` (§6C.6; `04.07/08` liên M4/M5) | `API-05, 07` | `M-02` *(phối hợp `D-02`, `D-03`)* | Lồng `AD-04`; `SD-02` đồng bộ ở G6 |
+| `UC-06` | M4 *(hỗ trợ)* | Lồng `AD-07` (§10.4) | `SD-03` | `FR-09`, `FR-10` (`FR-13`); `BR-02`, `BR-04`, `BR-08`, `BR-09`, `BR-11`, `BR-12`; `DEC-02`, `DEC-06`, `DEC-07`; `EX-03`, `EX-07a`, `EX-10a..c` | `AC-05.01..07` (§6D.6) | `API-05, 08, 09` | `M-02`, `D-03` *(phản ánh `M-01`/`D-01`)* | Lồng `AD-07`; `SD-03` đồng bộ ở G6 |
+| `UC-07` | M4 | `AD-07` (§10.4) | `SD-03` | `FR-12` (`FR-13`); `BR-09`, `BR-10`, `BR-11`, `BR-12`; `DEC-02`, `DEC-05`, `DEC-06`, `DEC-07`; `EX-03`, `EX-07b`, `EX-09a..e`, `EX-10a..c` | `AC-06.01..15, 17..19` (§6D.6; `06.16` M5) | `API-09, 10` | `D-03` *(phản ánh `M-01`/`D-01`)* | `AD-07` đã chốt; `SD-03` đồng bộ ở G6 |
+| `UC-03` | M5 *(ưu tiên sau)* | Lồng `AD-04` | `SD-02` | `FR-11` (`FR-13`); `BR-08`, `BR-12`; `DEC-03`, `DEC-06`; `EX-05`, `EX-10a..c` | Regression M5 (`API-07 NEW→CANCELLED`) | `API-07` | `M-02` | Giữ nguyên trong Contract, nghiệm thu M5 |
+| `UC-06a` | M5 *(ưu tiên sau)* | Nhánh `OPEN → CLOSED` | `SD-04` | `FR-12` (`FR-13`); `BR-08`, `BR-11`, `BR-12`; `DEC-03`, `DEC-06`; `EX-08`, `EX-10a..c` | Regression M5 (`API-11`, `AC-06.16`) | `API-11` | `M-02`, `D-03` | Giữ nguyên trong Contract, nghiệm thu M5 (`SD-04`) |
+
+---
+
+## 11. Leader Milestone Acceptance Tracker (`A-07`)
+
+> **Trạng thái thực tế tại SHA `main 7d2a2cf` (23/12/2026):** Backend thật (`createDbServices()` + PostgreSQL 16) đã thay thế `notImplementedServices` (`501`) trên `main` khi cấu hình `DATABASE_URL`; CI `PR Quality Checks` (gồm `Database Check (PostgreSQL 16)` + `Merge Gate`) đã **Passed** trên `main 7d2a2cf` và Branch Protection (`INT-08`) đã được bật cưỡng chế trên `main`. Tuy nhiên, **chưa** đánh dấu `Done` cho `M1–M4` vì PR UI (`feature/TV2-ui-4uc`) chưa merge, các gap `INT-02/05/06/09/10/12` chưa đóng và chưa chạy E2E 2 thiết bị thật.
+
+| Milestone | Phạm vi UC / API | Trạng thái Backend (`main 7d2a2cf`) | Trạng thái Frontend | Trạng thái QA / E2E | Blocker mở | Trạng thái Leader |
+|---|---|---|---|---|---|---|
+| **M0 – Foundation** | Baseline, Contract, DB schema/seed, CI, Branch Protection | **Done** (`7d2a2cf`, 25 DB constraints verified; `INT-08` bật 23/12) | **In Progress** (5 file overlap `INT-01`) | RTM đã có, PR #11 bị Request Changes (`INT-05`) | `INT-03` (`CR-06` chờ review/merge PR #12) | **In Progress** |
+| **M1 – UC-01** | `API-01, 02, 05` · `M-01, D-01, M-02` | **Implemented & PG tested** (không còn `501`) | **Pending PR UI** (`feature/TV2-ui-4uc` `771b48c`) | **Not Run** trên UI cuối + PG16 (`INT-05` thiếu `API-05` & 9+ AC) | `INT-01`, `INT-05`, `INT-10` | **Not Done** |
+| **M2 – UC-02** | `API-03, 04, 05` · `M-03, M-02` | **Implemented & PG tested** (thiếu rollback/same-key test `INT-06`) | **Pending PR UI** (cần thống nhất `useIdempotentAction` `INT-01`) | **Not Run** | `INT-01`, `INT-02`, `INT-06`, `INT-10` | **Not Done** |
+| **M3 – UC-04/05** | `API-05, 06, 07` · `D-02, M-02` | **Implemented & PG tested** | **Pending PR UI** | **Not Run** | `INT-01`, `INT-05`, `INT-10` | **Not Done** |
+| **M4 – UC-06/07** | `API-05, 08, 09, 10` · `M-02, D-03` | **Implemented & PG tested** (thiếu rollback/same-key `INT-06`, read-consistency `INT-12`) | **Pending PR UI** | **Not Run** | `INT-01`, `INT-02`, `INT-05`, `INT-06`, `INT-09`, `INT-10`, `INT-12` | **Not Done** |
+| **M5 – Final & Regression** | `UC-03`, `UC-06a`, E2E 2 thiết bị, UML/RTM final | **Implemented** (`API-07 CANCELLED`, `API-11` đã có trên `main`) | **Pending PR UI** | **Not Run** | Phụ thuộc `M1–M4` + `INT-07` + `INT-10` | **Pending** |
+
+---
+
+## 12. Khung chốt Báo cáo & Đối chiếu Rubric Bảo vệ (`A-08`)
+
+- **Cấu trúc 7 chương thống nhất** (báo cáo chính tập trung 4 cụm UC trọng tâm `UC-01`, `UC-02`, `UC-04/05`, `UC-07/06`; tài liệu kỹ thuật dài, ma trận AC đầy đủ, log test và `SD-04` (`UC-06a`/M5) đưa vào Appendix & repo):
+  1. **Chương 1 — Tổng quan đề tài & Bài toán:** Bối cảnh vận hành nhà hàng bia hơi, mục tiêu MVP, phạm vi & ngoại lệ (`CONTRACT.md §2`), 2 vai trò demo (`WAITER`, `MANAGER`).
+  2. **Chương 2 — Phân tích yêu cầu:** Danh sách Actor, FR, 12 BR, 4 cụm UC trọng tâm (lồng `UC-05/06`, giữ `UC-03/06a` ở M5), đặc tả chi tiết luồng chính/thay thế/ngoại lệ và 4 Activity Diagram (§10).
+  3. **Chương 3 — Thiết kế hệ thống:** Kiến trúc Modular Monolith 4 module (`tables`, `ordering`, `service`, `billing`), 3 Sequence Diagram chính (`SD-01` = `UC-01/02`, `SD-02` = `UC-03/04/05`, `SD-03` = `UC-06/07`) và `SD-04` (`UC-06a`, appendix/M5), State Machine (`DiningSession`, `OrderItem`), Class Diagram thực tế, ERD & Data Dictionary (6 bảng nghiệp vụ + `idempotency_keys`), quyết định kỹ thuật (`FOR UPDATE`, `Idempotency-Key`, polling 3s).
+  4. **Chương 4 — Hiện thực hóa & Tích hợp:** Ánh xạ kiến trúc vào mã nguồn FE/BE/DB, xử lý xung đột tích hợp (`INT-01..INT-12`, `CR-06`), CI/CD 4-job Merge Gate trên GitHub Actions.
+  5. **Chương 5 — Kiểm thử & Nghiệm thu:** Chiến lược kiểm thử cuốn chiếu `M1–M5`, RTM, kết quả Unit/HTTP/PostgreSQL 16 (25 constraints + integration + rollback/concurrency), kịch bản demo & kết quả đo đồng bộ 2 thiết bị trên cùng Wi-Fi (10 mẫu min/avg/max).
+  6. **Chương 6 — Đánh giá & Phân công đóng góp:** Đối chiếu DoD, hạn chế đã biết (Known Limitations — không che giấu), bảng đóng góp từng thành viên gắn PR/commit SHA thực tế.
+  7. **Chương 7 — Kết luận & Hướng phát triển** + **Phụ lục** (RTM đầy đủ, AC chi tiết, log test, link PR/CI).
+
+| Tiêu chí chấm điểm | Trọng số | Minh chứng bắt buộc gắn vào báo cáo |
+|---|---|---|
+| Phân tích yêu cầu | `1.0` | FR, Actor, 12 BR, đặc tả 4 cụm UC (main/alt/exception) trong `CONTRACT.md` & `W4_Implementation_Baseline_v1.md` |
+| Tính đồng bộ | `2.0` | RTM (`TV5-02`) + bảng đối chiếu `UC → AD → SD → Class → ERD → Code` (§10.5), `check-contract.mjs` xanh |
+| Độ chi tiết | `2.0` | Đặc tả guard, error precedence (`CONTRACT.md §12`), 4 AD, SD, State, Class, ERD & 25 DB constraints (`verify-constraints.ts`) |
+| Thiết kế kiến trúc | `1.0` | Modular Monolith 4 module, transaction `FOR UPDATE`, idempotency `SHA-256`, polling `TECH-03`, `CR-06` |
+| Mức độ hoàn thiện | `2.0` | Demo E2E thật 2 thiết bị Wi-Fi (Mobile + Desktop chung PostgreSQL 16), AC `M1–M4` Pass, CI Merge Gate xanh |
+| Khối lượng & độ phức tạp | `1.0` | Đa lượt gọi món, State Machine 6 trạng thái + báo hết món, bằng chứng concurrency & rollback PG16 |
+| Chất lượng báo cáo | `0.5` | Sơ đồ rõ nét, không lặp, không tuyên bố tính năng chưa chạy thật |
+| Phân công & đóng góp | `0.5` | Bảng ownership, lịch sử PR/commit SHA, review comments & bằng chứng kiểm thử từng thành viên |
