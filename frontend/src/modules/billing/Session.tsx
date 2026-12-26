@@ -32,9 +32,10 @@ function Receipt({ bill: b }: { bill: BillDto }) {
       {b.lines.map((l) => (
         <div className="row line" key={l.orderItemId}>
           <div>
-            {l.menuItemName} × {l.quantity}
+            {l.menuItemName} × {l.quantity} <ItemBadge status={l.status} />
             <small>
-              Lượt {l.roundNumber} · {l.billable ? 'Đã phục vụ' : l.rejectReason || 'Không tính tiền'}
+              Lượt {l.roundNumber}
+              {l.rejectReason ? ' · ' + l.rejectReason : !l.billable ? ' · Không tính tiền' : ''}
             </small>
           </div>
           <b>{money(l.lineTotal)}</b>
@@ -57,6 +58,7 @@ export function Session({ desk = false }: { desk?: boolean }) {
 function Detail({ id, desk }: { id: number; desk: boolean }) {
   const [intent, ask] = useState<Intent>(),
     [view, show] = useState(false),
+    [discarding, askDiscard] = useState(false),
     [method, choose] = useState<PaymentMethod>('CASH');
   const [msg, notify] = useState(useLocation().state?.message as string | undefined);
   const w = useWrite();
@@ -66,7 +68,7 @@ function Detail({ id, desk }: { id: number; desk: boolean }) {
   const q = usePolling((signal) => api.getSession(id, { signal }));
   const bill = usePolling(
     (signal) => (desk || view ? api.getBill(id, { signal }) : Promise.resolve(null)),
-    [view],
+    [view, desk],
   );
   const refresh = () => {
     q.refresh();
@@ -110,6 +112,11 @@ function Detail({ id, desk }: { id: number; desk: boolean }) {
     if (done) notify('Đã thu ' + money(done.payment.totalAmount) + ' và đóng bàn.');
     ask(undefined);
     await Promise.all([q.refresh(), bill.refresh()]);
+  }
+  function confirmDiscardPay() {
+    pay.discardConfirmed();
+    askDiscard(false);
+    refresh();
   }
   function submit() {
     if (!intent || !allowed || frozen) return;
@@ -170,16 +177,47 @@ function Detail({ id, desk }: { id: number; desk: boolean }) {
         <div className="notice">
           {closed ? (
             <>
-              Phiên đã đóng. Đối chiếu giao dịch bên dưới trước khi rời bàn.
+              Phiên đã đóng. Đối chiếu giao dịch bên dưới trước khi rời bàn.{' '}
               <button onClick={settle}>Kiểm tra lại giao dịch cũ</button>
+              <button
+                onClick={() => {
+                  refresh();
+                  askDiscard(true);
+                }}
+              >
+                Đã đối soát · Bỏ giữ giao dịch
+              </button>
             </>
           ) : (
             <>
               Chưa xác minh giao dịch {LABEL_VI.paymentMethod[pay.unresolved.payload.method].toLowerCase()}.{' '}
               <button onClick={settle}>Thử lại giao dịch cũ</button>
+              <button
+                onClick={() => {
+                  refresh();
+                  askDiscard(true);
+                }}
+              >
+                Đã đối soát · Bỏ giữ giao dịch
+              </button>
             </>
           )}
         </div>
+      )}
+      {discarding && pay.unresolved && (
+        <Modal title="Xác nhận bỏ giữ giao dịch thanh toán" close={() => askDiscard(false)}>
+          <p>
+            {s?.payment
+              ? `Phiên đã ghi nhận thanh toán ${money(s.payment.totalAmount)} (${LABEL_VI.paymentMethod[s.payment.method]}). Xác nhận bỏ giữ giao dịch cũ.`
+              : 'Chỉ hủy giữ giao dịch sau khi bạn đã tải lại phiên và xác nhận chưa có Payment nào được ghi nhận trong hệ thống.'}
+          </p>
+          <div className="actions">
+            <button onClick={() => askDiscard(false)}>Quay lại</button>
+            <button className="primary" onClick={confirmDiscardPay}>
+              Xác nhận đã đối soát
+            </button>
+          </div>
+        </Modal>
       )}
       {s && (
         <div className="columns">

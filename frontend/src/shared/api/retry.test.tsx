@@ -74,7 +74,9 @@ it('polls every 3 s, stops while hidden and refetches once on resume', async () 
 it.each([
   ['waiter-1', '/admin/kitchen'],
   ['manager-1', '/m/sessions/1/order'],
-] as const)('chặn truy cập trực tiếp sai quyền %s', async (account, path) => {
+  [null, '/m/tables'],
+  [null, '/admin/tables'],
+] as const)('chặn truy cập trực tiếp sai quyền %s → %s', async (account, path) => {
   const root = createRoot(document.createElement('div'));
   const previous = location.pathname;
   try {
@@ -86,5 +88,49 @@ it.each([
     act(() => root.unmount());
     setCurrentAccount(null);
     history.replaceState(null, '', previous);
+  }
+});
+
+it('recovers unresolved intent from cold sessionStorage and honors discardConfirmed only when idle', async () => {
+  const scope = 'payments/cold-reload-99';
+  sessionStorage.setItem(
+    'bh.intent.' + scope,
+    JSON.stringify({ key: 'persisted-key-99', payload: { method: 'TRANSFER' } }),
+  );
+  vi.resetModules();
+  const { useIdempotentAction: freshHook } = await import('./hooks');
+  let resolveReq!: (v: number) => void;
+  const send = vi.fn(
+    () =>
+      new Promise<number>((res) => {
+        resolveReq = res;
+      }),
+  );
+  let action!: ReturnType<typeof freshHook<{ method: string }, number>>;
+  function Test() {
+    action = freshHook(scope, send);
+    return null;
+  }
+  const root = createRoot(document.createElement('div'));
+  try {
+    await act(async () => root.render(<Test />));
+    expect(action.unresolved).toEqual({ key: 'persisted-key-99', payload: { method: 'TRANSFER' } });
+    // Bắt đầu retry in-flight → discardConfirmed() phải là no-op khi đang pending
+    let p!: Promise<number | undefined>;
+    await act(async () => {
+      p = action.run({ method: 'CASH' });
+    });
+    act(() => action.discardConfirmed());
+    expect(action.unresolved?.key).toBe('persisted-key-99');
+    await act(async () => {
+      resolveReq(201);
+      await p;
+    });
+    expect(send).toHaveBeenCalledWith('persisted-key-99', { method: 'TRANSFER' });
+    expect(action.unresolved).toBeNull();
+    expect(sessionStorage.getItem('bh.intent.' + scope)).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    sessionStorage.removeItem('bh.intent.' + scope);
   }
 });

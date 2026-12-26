@@ -23,7 +23,8 @@ function Order({ id }: { id: number }) {
   );
   const [draft, set] = useState<Draft>(() => loadDraft<Draft>(slot) ?? { lines: [], note: '' });
   const [cart, show] = useState(!!send.unresolved || !!draft.lines.length),
-    [confirm, ask] = useState(false);
+    [confirm, ask] = useState(false),
+    [discarding, askDiscard] = useState(false);
   const [cat, group] = useState('ALL'),
     [term, search] = useState('');
   const [session, menu] = q.data ?? [null, []],
@@ -66,6 +67,13 @@ function Order({ id }: { id: number }) {
       nav(target, { replace: true, state: { message: 'Đã gửi lượt ' + result.roundNumber + ' đến bếp.' } });
     } else q.refresh();
   }
+  function confirmDiscard() {
+    send.discardConfirmed();
+    saveDraft(slot, null);
+    set({ lines: [], note: '' });
+    askDiscard(false);
+    q.refresh();
+  }
   const list = menu.filter(
     (m) =>
       (cat === 'ALL' || cat === m.category) && m.name.toLowerCase().includes(term.trim().toLowerCase()),
@@ -99,7 +107,28 @@ function Order({ id }: { id: number }) {
             Gửi lại đúng lượt này
           </button>
           <button onClick={() => nav(target)}>Kiểm tra phiên</button>
+          <button
+            onClick={() => {
+              q.refresh();
+              askDiscard(true);
+            }}
+          >
+            Đã đối soát · Bỏ giữ lượt
+          </button>
         </div>
+      )}
+      {discarding && send.unresolved && (
+        <Modal title="Xác nhận bỏ giữ lượt gọi món" close={() => askDiscard(false)}>
+          <p>
+            Chỉ hủy giữ lượt sau khi bạn đã kiểm tra chi tiết phiên ({session ? `hiện có ${session.orders.length} lượt đã lưu` : 'đang tải'}) để tránh gọi trùng món.
+          </p>
+          <div className="actions">
+            <button onClick={() => askDiscard(false)}>Quay lại</button>
+            <button className="primary" onClick={confirmDiscard}>
+              Xác nhận đã đối soát
+            </button>
+          </div>
+        </Modal>
       )}
       {!cart ? (
         <>
