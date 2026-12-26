@@ -53,6 +53,18 @@ export async function withSessionLock<T>(
   });
 }
 
+/**
+ * Chạy nhiều câu SELECT trong cùng 1 snapshot nhất quán (READ ONLY + REPEATABLE READ)
+ * mà không tạo lock ghi — hỗ trợ xử lý INT-12 cho API-01 / API-05 / API-09.
+ */
+export async function withReadSnapshot<T>(callback: (tx: AppTransaction) => Promise<T>): Promise<T> {
+  const db = getDb();
+  return db.transaction(callback, {
+    isolationLevel: 'repeatable read',
+    accessMode: 'read only',
+  });
+}
+
 export async function closeDb(): Promise<void> {
   if (poolInstance) {
     await poolInstance.end();
