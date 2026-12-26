@@ -356,6 +356,19 @@ describe.skipIf(!HAS_DB)('Backend + PostgreSQL 16 thật', () => {
       const replay = await send();
       expect([replay.status, replay.body]).toEqual([201, fresh.body]);
     });
+
+    it('INT-02 backward-compat: bản ghi idempotency_keys cũ lưu DTO thô vẫn replay đúng { data } không bọc đôi', async () => {
+      const s = await open();
+      const send = () => order(s.id, [{ menuItemId: M.BIA, quantity: 1 }], 'legacy-raw');
+      const fresh = await send();
+      expect(fresh.status).toBe(201);
+      // Giả lập bản ghi cũ trước INT-02 lưu DTO thô chưa có wrapper { data }
+      await q(`update idempotency_keys set response_body = $1::jsonb where idempotency_key = 'legacy-raw'`, [
+        JSON.stringify(fresh.body.data),
+      ]);
+      const replay = await send();
+      expect([replay.status, replay.body]).toEqual([201, fresh.body]);
+    });
   });
 
   describe('B-03 · INT-06: rollback khi DB lỗi giữa transaction', () => {
@@ -466,6 +479,12 @@ describe.skipIf(!HAS_DB)('Backend + PostgreSQL 16 thật', () => {
     it('AC-04.07b: API-07 (→REJECTED cuối) vs API-11', async () => {
       const { sid, itemId } = await sessionWithItem();
       await race(move(itemId, 'MANAGER', 'REJECTED', 'Hết'), closeEmpty(sid), [[200, 200], [200, 'ITEMS_NOT_SERVED']]);
+    });
+
+    it('AC-04.07c: API-07 vs API-10 trên phiên OPEN → API-10 luôn 409 SESSION_NOT_BILL_REQUESTED', async () => {
+      const { sid, itemId } = await sessionWithItem('READY');
+      await race(move(itemId, 'WAITER', 'SERVED'), pay(sid, 'race-open'), [[200, 'SESSION_NOT_BILL_REQUESTED']]);
+      expect(await count('payments')).toBe(0);
     });
 
     it('AC-06.10: hai API-08 đồng thời → 1×200, 1×409', async () => {

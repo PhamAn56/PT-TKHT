@@ -39,7 +39,9 @@ export async function findReplay<T>(tx: AppTransaction, scope: IdempotencyScope)
   if (rec.requestHash !== scope.requestHash) {
     throw new AppError('IDEMPOTENCY_KEY_CONFLICT', 'Idempotency-Key đã dùng cho một yêu cầu có nội dung khác');
   }
-  return { statusCode: rec.statusCode, body: rec.responseBody as { data: T } };
+  const raw = rec.responseBody;
+  const body = (raw !== null && typeof raw === 'object' && 'data' in raw ? raw : { data: raw }) as { data: T };
+  return { statusCode: rec.statusCode, body };
 }
 
 /** Lưu kết quả THÀNH CÔNG trong cùng transaction (không lưu response lỗi) và trả lại chính response đó */

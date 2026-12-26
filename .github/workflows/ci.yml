@@ -138,6 +138,8 @@ jobs:
         run: npm run db:migrate
       - name: Seed QA fixtures (QA01-QA09)
         run: npm run db:seed:qa
+      - name: Verify QA fixtures (QA01-QA09)
+        run: npm run db:verify:qa
       - name: Seed demo data
         run: npm run db:seed
       - name: Verify 25 database constraints
