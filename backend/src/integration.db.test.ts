@@ -487,6 +487,19 @@ describe.skipIf(!HAS_DB)('Backend + PostgreSQL 16 thật', () => {
       expect(await count('payments')).toBe(0);
     });
 
+    it('AC-04.07c: API-07 vs API-10 khi phiên đã BILL_REQUESTED → API-07 luôn 409 SESSION_NOT_OPEN', async () => {
+      const { sid, itemId } = await billedSession();
+      await race(move(itemId, 'WAITER', 'SERVED'), pay(sid, 'race-billed'), [['SESSION_NOT_OPEN', 201]]);
+      expect(await count('payments')).toBe(1);
+
+      // Fixture phòng vệ: BILL_REQUESTED nhưng còn dòng chờ → API-10 chặn, API-07 không gỡ được
+      const odd = await sessionWithItem('READY', 2);
+      await q(`update dining_sessions set status = 'BILL_REQUESTED' where id = $1`, [odd.sid]);
+      await race(move(odd.itemId, 'WAITER', 'SERVED'), pay(odd.sid, 'race-odd'), [['SESSION_NOT_OPEN', 'ITEMS_NOT_SERVED']]);
+      expect(await count('payments')).toBe(1);
+      expect(await q('select status from order_items where id = $1', [odd.itemId])).toEqual([{ status: 'READY' }]);
+    });
+
     it('AC-06.10: hai API-08 đồng thời → 1×200, 1×409', async () => {
       const { sid } = await sessionWithItem('SERVED');
       await race(billRequest(sid), billRequest(sid), [[200, 'SESSION_NOT_OPEN'], ['SESSION_NOT_OPEN', 200]]);
@@ -503,6 +516,25 @@ describe.skipIf(!HAS_DB)('Backend + PostgreSQL 16 thật', () => {
       await race(billRequest(sid), closeEmpty(sid), [[200, 'SESSION_NOT_OPEN'], [200, 'SESSION_NOT_EMPTY']]);
       const empty = await open(2);
       await race(billRequest(empty.id), closeEmpty(empty.id), [['SESSION_EMPTY', 200], ['SESSION_NOT_OPEN', 200]]);
+    });
+
+    it('AC-06.16c: API-10 vs API-11 — BILL_REQUESTED, OPEN có món SERVED, OPEN rỗng', async () => {
+      const { sid } = await billedSession();
+      await race(pay(sid, 'race-c1'), closeEmpty(sid), [[201, 'SESSION_NOT_OPEN']]);
+      expect(await count('payments')).toBe(1);
+
+      const served = await sessionWithItem('SERVED', 2);
+      await race(pay(served.sid, 'race-c2'), closeEmpty(served.sid), [['SESSION_NOT_BILL_REQUESTED', 'SESSION_NOT_EMPTY']]);
+
+      const empty = await open(3);
+      await race(pay(empty.id, 'race-c3'), closeEmpty(empty.id), [['SESSION_NOT_BILL_REQUESTED', 200]]);
+      expect(await q('select id, status from dining_sessions order by id')).toEqual([
+        { id: sid, status: 'CLOSED' },
+        { id: served.sid, status: 'OPEN' },
+        { id: empty.id, status: 'CLOSED' },
+      ]);
+      expect(await count('payments')).toBe(1);
+      expect(await count(`idempotency_keys where route like '%payments'`)).toBe(1);
     });
   });
 
