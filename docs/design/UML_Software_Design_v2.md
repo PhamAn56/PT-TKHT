@@ -11,27 +11,38 @@
 
 ```mermaid
 flowchart LR
-  subgraph FE["Frontend SPA (React 18 + Vite 5 + TS · 1 App, 6 Routes)"]
+  subgraph FE["Frontend SPA — React 18, Vite 5, TypeScript (1 App, 6 Routes)"]
     M["Mobile WAITER\nM-01 /m/tables\nM-02 /m/sessions/:id\nM-03 /m/sessions/:id/order"]
     D["Desktop MANAGER\nD-01 /admin/tables\nD-02 /admin/kitchen\nD-03 /admin/sessions/:id"]
-    HOOKS["Shared Hooks & API Client\nusePolling (3s, seq guard)\nuseIdempotentAction (scope, sessionStorage, discardConfirmed)\nhttp.ts (CR-06 errorCategory)"]
+    HOOKS["Shared Hooks & API Client\nusePolling (3s, seq guard)\nuseIdempotentAction (scope, sessionStorage, discardConfirmed)\nhttp.ts · endpoints.ts (CR-06 errorCategory)"]
     M --> HOOKS
     D --> HOOKS
   end
 
-  subgraph BE["Backend Modular Monolith (Express 4 + TS + Zod · /api/v1)"]
+  subgraph BE["Backend Modular Monolith — Express 4, TS, Zod · /api/v1"]
     MW["HTTP Middleware\nreadRole (X-Role) · requireIdempotencyKey\nerrorHandler (CR-06: 404/500/503)"]
-    MODS["4 Business Modules\ntables (API-01,02,05)\nordering (API-03,04)\nservice (API-06,07)\nbilling (API-08,09,10,11)"]
+    MODS["4 Module nghiệp vụ\ntables (API-01,02,05)\nordering (API-03,04)\nservice (API-06,07)\nbilling (API-08,09,10,11)"]
     SHARED["Shared Core\nidempotent.ts (WireResponse, SHA-256)\nrepository-common.ts · mappers.ts"]
-    TX["DB Transaction Layer\nwithSessionLock (FOR UPDATE)\nwithReadSnapshot (REPEATABLE READ READ ONLY)"]
+    TX["Tầng Transaction\nwithSessionLock (FOR UPDATE)\nwithReadSnapshot (REPEATABLE READ READ ONLY)"]
     MW --> MODS --> SHARED --> TX
   end
 
-  PG[("PostgreSQL 16 + Drizzle ORM\n6 Core Tables + idempotency_keys\n25 DB Constraints")]
+  PG[("PostgreSQL 16 + Drizzle ORM\n6 bảng nghiệp vụ + idempotency_keys\n25 ràng buộc DB")]
 
   HOOKS -->|"REST JSON + X-Role + Idempotency-Key"| MW
   TX --> PG
 ```
+
+### 1.2. Phân bổ trách nhiệm Frontend – Backend
+
+| Nhóm trách nhiệm | Frontend (React 18 + Vite + TypeScript) | Backend (Express 4 + Drizzle ORM + PostgreSQL 16) |
+|---|---|---|
+| Giao diện & Trạng thái UI | Hiển thị 6 màn hình (`M-01..03`, `D-01..03`), lọc/tìm món, giỏ hàng tạm, loading/empty/error, polling 3s (`usePolling`). | Không quản lý state giao diện; chỉ trả về DTO chuẩn JSON theo `CONTRACT.md`. |
+| Kiểm tra dữ liệu (Validation) | Kiểm tra sơ bộ trên form (số khách 1–50, số lượng 1–50, `rejectReason` bắt buộc). | Validate nghiêm ngặt bằng Zod; trả `400 VALIDATION_ERROR` nếu sai. |
+| Phân quyền (Authorization) | Điều hướng theo vai trò (`WAITER → /m/*`, `MANAGER → /admin/*`), đính kèm header `X-Role`. | Bắt buộc kiểm tra trên mọi endpoint qua `readRole` / `requireRole`; trả `403 FORBIDDEN_ROLE` nếu vượt quyền. |
+| Luật nghiệp vụ & State Machine | Hiển thị trạng thái từ server; không tự tính tổng tiền cuối cùng hay tự chuyển trạng thái cục bộ. | Thực thi Business Guards theo đúng Error Precedence, state machine 6 transition của `OrderItem` và 3 trạng thái của `DiningSession`. |
+| Chống ghi trùng & Phục hồi lỗi mạng | Giữ cố định `(Idempotency-Key, payload)` trong `sessionStorage` qua `useIdempotentAction`; đối soát tươi trước `discardConfirmed()`. | Khóa phiên `withSessionLock (FOR UPDATE)`, kiểm tra SHA-256 hash trên `idempotency_keys` để replay `201` hoặc trả `409 IDEMPOTENCY_KEY_CONFLICT`. |
+| Toàn vẹn dữ liệu & Tính tiền | Hiển thị bảng kê và tổng tiền từ `API-09` (`BillDto`). | Snapshot đơn giá (`unit_price_snapshot`), chỉ tính dòng `SERVED`, transaction nguyên tử và 25 ràng buộc vật lý DB. |
 
 ---
 
@@ -227,6 +238,71 @@ classDiagram
 
 Mọi phương thức service và repository đều bất đồng bộ; sơ đồ lược bỏ `Promise` và chỉ liệt kê hàm mà service đang gọi.
 
+### 3.3. Tầng Frontend, Ánh xạ Lớp phân tích → Thiết kế & Quy ước Stereotype
+
+```mermaid
+classDiagram
+  direction LR
+  namespace Frontend_React {
+    class MobilePages {
+      <<component>>
+      +MobileTables: M-01
+      +MobileSession: M-02
+      +MobileOrder: M-03
+    }
+    class DesktopPages {
+      <<component>>
+      +AdminTables: D-01
+      +AdminKitchen: D-02
+      +AdminSession: D-03
+    }
+    class SharedHooks {
+      <<hook>>
+      +usePolling(fetcher, deps)
+      +useIdempotentAction(scope, send)
+    }
+    class ApiClient {
+      <<module>>
+      +api: 11 endpoints
+      +request(method, path, opts)
+    }
+  }
+  class BackendAPI {
+    <<route>>
+    +/api/v1/tables
+    +/api/v1/menu-items
+    +/api/v1/dining-sessions
+    +/api/v1/order-items
+  }
+  MobilePages ..> SharedHooks
+  DesktopPages ..> SharedHooks
+  MobilePages ..> ApiClient
+  DesktopPages ..> ApiClient
+  ApiClient ..> BackendAPI : HTTP / JSON API
+```
+
+**Bảng ánh xạ lớp phân tích (`«boundary»`, `«control»`, `«entity»`) → Phần tử thiết kế:**
+
+| Lớp phân tích (UML) | Phần tử thiết kế Frontend (React + TS) | Phần tử thiết kế Backend (Express + PG16) | Phạm vi Use Case |
+|---|---|---|---|
+| `«boundary»` TableMapView / SessionView | `«component»` MobileTables (M-01), MobileSession (M-02), AdminTables (D-01) + `«hook»` usePolling | `«route»` `modules/tables/routes.ts` (API-01, 02, 05) + `«module»` `shared/http.ts` | UC-01 |
+| `«boundary»` OrderMenuView | `«component»` MobileOrder (M-03) + `«hook»` useIdempotentAction + `«module»` `endpoints.ts` | `«route»` `modules/ordering/routes.ts` (API-03, 04) + `requireIdempotencyKey` | UC-02 |
+| `«boundary»` KitchenBoardView | `«component»` AdminKitchen (D-02) + `«hook»` usePolling | `«route»` `modules/service/routes.ts` (API-06, 07) | UC-03, UC-04, UC-05 |
+| `«boundary»` BillingPaymentView | `«component»` AdminSession (D-03), MobileSession (M-02) + `«hook»` useIdempotentAction | `«route»` `modules/billing/routes.ts` (API-08, 09, 10, 11) | UC-06, UC-06a, UC-07 |
+| `«control»` TableSession / Ordering / Kitchen / Billing Controller | `«module»` `endpoints.ts`, `http.ts` | `«interface»` TablesService, OrderingService, ServiceModuleService, BillingService + `«module»` Idempotent, DbHelpers | UC-01 .. UC-07, UC-06a |
+| `«entity»` Table, DiningSession, MenuItem, Order, OrderItem, Payment | `«type»` `shared/dto.ts` | `«module»` Repositories + 6 bảng nghiệp vụ (`backend/src/db/schema.ts`) | Toàn hệ thống |
+
+**Quy ước Stereotype sử dụng trong Design Class Diagram:**
+
+| Stereotype | Tầng | Ý nghĩa | Ví dụ thực tế |
+|---|---|---|---|
+| `«component»` | Frontend | React functional component cho màn hình/thành phần UI | `MobileTables`, `MobileSession`, `MobileOrder`, `AdminTables`, `AdminKitchen`, `AdminSession` |
+| `«hook»` | Frontend | React custom hook đóng gói polling và idempotency | `usePolling`, `useIdempotentAction` |
+| `«module»` | FE & BE | Module TypeScript xuất hàm tiện ích, API client, repository, DB helper | `ApiClient`, `Repositories`, `DbHelpers`, `Idempotent` |
+| `«interface»` | Backend | Hợp đồng service nghiệp vụ tách route khỏi tầng dữ liệu | `TablesService`, `OrderingService`, `ServiceModuleService`, `BillingService` |
+| `«route»` | Backend | Express Router gắn middleware `X-Role`, `Idempotency-Key` và Zod | `modules/{tables,ordering,service,billing}/routes.ts` |
+| *(Entity)* | Database | Thực thể nghiệp vụ khớp Drizzle ORM và bảng PostgreSQL 16 | `Table`, `DiningSession`, `Order`, `OrderItem`, `MenuItem`, `Payment` |
+
 ---
 
 ## 4. Sequence Diagrams (`SD-01` .. `SD-04` — Giữ nguyên mã Master Baseline)
@@ -349,53 +425,69 @@ sequenceDiagram
   autonumber
   actor U as WAITER hoặc MANAGER
   actor M as MANAGER (D-03)
+  participant FE as Frontend M-02, D-03
   participant API as Express Routes
   participant SVC as BillingService
   participant R as Repository
   participant PG as PostgreSQL
 
-  U->>API: GET /dining-sessions/:sessionId/bill (API-09)
+  U->>FE: Xem phiếu tính tiền
+  FE->>API: GET /dining-sessions/:sessionId/bill (API-09)
   API->>SVC: getBill(sessionId)
   SVC->>R: withReadSnapshot, findSessionWithTable, findItemsBySession
   alt Không có phiên
-    API-->>U: 404 SESSION_NOT_FOUND
+    API-->>FE: 404 SESSION_NOT_FOUND
+    FE-->>U: Thông báo không tìm thấy phiên
   else Có phiên
-    API-->>U: 200 BillDto (chỉ SERVED billable, kể cả giá 0đ)
+    API-->>FE: 200 BillDto (chỉ SERVED billable, kể cả giá 0đ)
+    FE-->>U: Hiển thị hóa đơn tạm tính
   end
 
-  U->>API: POST /dining-sessions/:sessionId/bill-request (API-08)
+  U->>FE: Yêu cầu hóa đơn
+  FE->>API: POST /dining-sessions/:sessionId/bill-request (API-08)
   API->>SVC: requestBill(sessionId)
   SVC->>PG: BEGIN, SELECT dining_sessions FOR UPDATE (withSessionLock)
   SVC->>R: findItemsBySession
   alt Vi phạm guard, lấy lỗi đầu tiên
     SVC->>PG: ROLLBACK
-    API-->>U: 404 SESSION_NOT_FOUND → 409 SESSION_NOT_OPEN → 409 ITEMS_NOT_SERVED → 409 SESSION_EMPTY
+    API-->>FE: 404 SESSION_NOT_FOUND → 409 SESSION_NOT_OPEN → 409 ITEMS_NOT_SERVED → 409 SESSION_EMPTY
+    FE-->>U: Hiển thị lỗi nghiệp vụ
   else Hợp lệ
     SVC->>R: updateSessionStatus(BILL_REQUESTED)
     SVC->>PG: COMMIT
-    API-->>U: 200 DiningSessionDto
+    API-->>FE: 200 DiningSessionDto (BILL_REQUESTED)
+    FE-->>U: Cập nhật trạng thái BILLING
   end
 
-  M->>API: POST /dining-sessions/:sessionId/payments (API-10, Idempotency-Key)
+  M->>FE: Chọn CASH/TRANSFER, xác nhận thanh toán
+  FE->>FE: Lưu key & payload (sessionStorage)
+  FE->>API: POST /dining-sessions/:sessionId/payments (API-10, Idempotency-Key)
   API->>SVC: pay(sessionId, body, idempotencyKey)
   SVC->>PG: BEGIN, SELECT dining_sessions FOR UPDATE (withSessionLock)
   SVC->>R: findReplay → findIdempotencyRecord
   alt Trùng key, trùng hash
-    API-->>M: 201 với body đã lưu, kể cả khi phiên CLOSED
+    API-->>FE: 201 với body đã lưu, kể cả khi phiên CLOSED
+    FE-->>M: Xóa intent, hiển thị kết quả replay
   else Trùng key, khác hash
-    API-->>M: 409 IDEMPOTENCY_KEY_CONFLICT
+    API-->>FE: 409 IDEMPOTENCY_KEY_CONFLICT
+    FE-->>M: Báo xung đột Idempotency-Key
   else Key mới
     SVC->>R: findPaymentBySession, findItemsBySession
     alt Vi phạm guard, lấy lỗi đầu tiên
       SVC->>PG: ROLLBACK
-      API-->>M: 404 SESSION_NOT_FOUND → 409 PAYMENT_ALREADY_EXISTS → 409 SESSION_NOT_BILL_REQUESTED → 409 ITEMS_NOT_SERVED → 409 SESSION_EMPTY
+      API-->>FE: 404 SESSION_NOT_FOUND → 409 PAYMENT_ALREADY_EXISTS → 409 SESSION_NOT_BILL_REQUESTED → 409 ITEMS_NOT_SERVED → 409 SESSION_EMPTY
+      FE-->>M: Hiển thị lỗi nghiệp vụ
     else Hợp lệ
       SVC->>SVC: calcGrandTotal, chỉ cộng dòng SERVED
       SVC->>R: insertPayment, updateSessionStatus(CLOSED), saveReplay
       R->>PG: INSERT payments, UPDATE dining_sessions, INSERT idempotency_keys
       SVC->>PG: COMMIT
-      API-->>M: 201 payment và session
+      API-->>FE: 201 payment và session (CLOSED)
+      FE-->>M: Xóa intent, đóng phiên & trả bàn AVAILABLE
     end
+  end
+  opt Mất phản hồi hoặc 5xx
+    FE->>API: Gửi lại đúng Idempotency-Key và payload cũ
   end
 ```
 
@@ -405,22 +497,26 @@ sequenceDiagram
 sequenceDiagram
   autonumber
   actor U as WAITER hoặc MANAGER
+  participant FE as Frontend M-02, D-03
   participant API as Express Routes
   participant SVC as BillingService
   participant R as Repository
   participant PG as PostgreSQL
 
-  U->>API: POST /dining-sessions/:sessionId/close-empty (API-11)
+  U->>FE: Chọn Đóng bàn không thanh toán
+  FE->>API: POST /dining-sessions/:sessionId/close-empty (API-11)
   API->>SVC: closeEmpty(sessionId)
   SVC->>PG: BEGIN, SELECT dining_sessions FOR UPDATE (withSessionLock)
   SVC->>R: findItemsBySession
   alt Vi phạm guard, lấy lỗi đầu tiên
     SVC->>PG: ROLLBACK
-    API-->>U: 404 SESSION_NOT_FOUND → 409 SESSION_NOT_OPEN → 409 ITEMS_NOT_SERVED → 409 SESSION_NOT_EMPTY
+    API-->>FE: 404 SESSION_NOT_FOUND → 409 SESSION_NOT_OPEN → 409 ITEMS_NOT_SERVED → 409 SESSION_NOT_EMPTY
+    FE-->>U: Hiển thị lỗi nghiệp vụ
   else OPEN, pending = 0, served = 0 (kể cả món 0đ)
     SVC->>R: updateSessionStatus(CLOSED, closedAt)
     SVC->>PG: COMMIT, giữ lịch sử, không tạo Payment
-    API-->>U: 200 DiningSessionDto
+    API-->>FE: 200 DiningSessionDto (CLOSED)
+    FE-->>U: Cập nhật bàn về AVAILABLE
   end
 ```
 
