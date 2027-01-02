@@ -2,7 +2,7 @@
 
 Ứng dụng web phục vụ quy trình vận hành bàn tại nhà hàng bia hơi theo thời gian thực trên hai thiết bị: giao diện **Mobile** cho nhân viên chạy bàn (`WAITER`) và giao diện **Desktop** cho quản lý (`MANAGER`, mô phỏng cả Bếp/Quầy bia và Thu ngân).
 
-> **Tài liệu nguồn chuẩn:** [CONTRACT.md](./CONTRACT.md) · **Thiết kế UML v2:** [docs/design/UML_Software_Design_v2.md](./docs/design/UML_Software_Design_v2.md) · **ERD & Data Dictionary v2:** [docs/design/ERD_Data_Dictionary_v2.md](./docs/design/ERD_Data_Dictionary_v2.md) · **Báo cáo nghiệm thu:** [docs/acceptance/FINAL_ACCEPTANCE_REPORT.md](./docs/acceptance/FINAL_ACCEPTANCE_REPORT.md) · **Baseline W4+:** [docs/W4_Implementation_Baseline_v1.md](./docs/W4_Implementation_Baseline_v1.md) · **Quy trình Git:** [CONTRIBUTING.md](./CONTRIBUTING.md) · **Lịch sử thay đổi:** [CHANGELOG.md](./CHANGELOG.md)
+> **Tài liệu nguồn chuẩn:** [CONTRACT.md](./CONTRACT.md) · **Thiết kế UML v2:** [docs/design/UML_Software_Design_v2.md](./docs/design/UML_Software_Design_v2.md) · **ERD & Data Dictionary v2:** [docs/design/ERD_Data_Dictionary_v2.md](./docs/design/ERD_Data_Dictionary_v2.md) · **Báo cáo nghiệm thu:** [docs/acceptance/FINAL_ACCEPTANCE_REPORT.md](./docs/acceptance/FINAL_ACCEPTANCE_REPORT.md) · **Quy trình Git:** [CONTRIBUTING.md](./CONTRIBUTING.md) · **Lịch sử thay đổi:** [CHANGELOG.md](./CHANGELOG.md)
 
 ---
 
@@ -49,7 +49,7 @@ Một ứng dụng Frontend duy nhất chứa 6 màn hình nghiệp vụ chính 
 | Hợp đồng hệ thống & DTO dùng chung FE/BE | **Đã hoàn tất & khóa CI** | `CONTRACT.md` (`v2.1` + `CR-01..06`), `frontend/src/shared/{contract,dto}.ts`, `backend/src/shared/{contract,dto}.ts`, kiểm đồng bộ từng byte bằng `node scripts/check-contract.mjs` |
 | Frontend 6 màn hình + API client + Polling 3s | **Đã tích hợp trên `main` (PR #13)** | Đủ 6 màn hình Mobile/Desktop, cơ chế giữ `Idempotency-Key` & đối soát tươi `discardConfirmed()`, **49/49 tests PASS**, production build (`VITE_USE_MOCK=false`) PASS |
 | Backend Business Services + Repository + PostgreSQL 16 | **Đã tích hợp trên `main` (PR #14)** | Đủ 11 API (`/api/v1`), `withSessionLock`, `withReadSnapshot`, idempotency replay tương thích ngược, 25 DB constraints, 9/9 QA fixtures (`db:verify:qa`), **83/83 tests PASS** (0 skip) |
-| Mô hình UML v2, ERD vật lý & QA/RTM | **Đã tích hợp trên `main` (PR #11, #15–#18)** | [UML_Software_Design_v2.md](./docs/design/UML_Software_Design_v2.md), [ERD_Data_Dictionary_v2.md](./docs/design/ERD_Data_Dictionary_v2.md), [TV5-02..05](./TV5-02_Ma_tran_truy_vet_W4.md) |
+| Mô hình UML v2, ERD vật lý & Nghiệm thu | **Đã tích hợp trên `main` (PR #11, #15–#19)** | [UML_Software_Design_v2.md](./docs/design/UML_Software_Design_v2.md), [ERD_Data_Dictionary_v2.md](./docs/design/ERD_Data_Dictionary_v2.md), [FINAL_ACCEPTANCE_REPORT.md](./docs/acceptance/FINAL_ACCEPTANCE_REPORT.md) |
 | Nghiệm thu E2E & Demo 2 thiết bị Wi-Fi | **`RELEASE CANDIDATE` (chờ `INT-10`)** | Đã **PASS Playwright 2-context UI E2E** trên BE + PG16 thật ([FINAL_ACCEPTANCE_REPORT.md](./docs/acceptance/FINAL_ACCEPTANCE_REPORT.md)); còn bước đo ≥10 mẫu độ trễ trên 2 thiết bị vật lý qua Wi-Fi trước khi gắn tag `v1.0.0-final` |
 
 ---
@@ -140,19 +140,12 @@ PT-TKHT/
 │   ├── acceptance/
 │   │   ├── FINAL_ACCEPTANCE_REPORT.md    # Báo cáo nghiệm thu 16 mục (E2E + 11 mẫu đo độ trễ)
 │   │   └── screenshots/                  # 9 ảnh chụp giao diện nghiệm thu (BE + PG16 thật)
-│   ├── W4_Implementation_Baseline_v1.md  # Implementation Baseline W4–W5 (4 UC trọng tâm, 4 AD)
-│   ├── W2_W3_TEAM_Master_Baseline_v1.md  # Hồ sơ chốt chung Tuần 2 & Kickoff Tuần 3 (lịch sử truy vết)
 │   ├── api-contract.md
 │   └── mock-data.json                    # Ví dụ request/response sinh tự động từ MockServer
 ├── scripts/
 │   ├── check-contract.mjs       # Kiểm đồng bộ FE/BE contract & DTO
 │   ├── e2e_playwright_pg16.py   # Kịch bản Playwright E2E 2 ngữ cảnh (WAITER + MANAGER) trên PG16 thật
 │   └── gen-mock-data.ts         # Sinh lại docs/mock-data.json từ MockServer
-├── TV5-02_Ma_tran_truy_vet_W4.md
-├── TV5-03_Nghiem_thu_M1_UC01.md
-├── TV5-04_Kich_ban_kiem_thu_tinh_tien_thanh_toan.md
-├── TV5-05_Kich_ban_demo_nghiem_thu.md
-├── TV5-05_Khung_bao_cao.md
 ├── README.md
 ├── CONTRACT.md
 ├── AGENTS.md
@@ -213,7 +206,7 @@ Vite dev server lắng nghe `0.0.0.0:5173` (`--host`) và tự động proxy m�
    - *(Nếu điện thoại không vào được, cho phép cổng TCP `5173` qua tường lửa trên Laptop.)*
 2. **Trên Laptop (`MANAGER`):** Mở `http://localhost:5173` → chọn tài khoản **Quản lý (`MANAGER`)**.
 3. **Trên Điện thoại (`WAITER`, cùng Wi-Fi):** Mở `http://<IP-LAN-laptop>:5173` → chọn tài khoản **Chạy bàn (`WAITER`)**.
-4. Thực hiện kịch bản demo theo [TV5-05_Kich_ban_demo_nghiem_thu.md](./TV5-05_Kich_ban_demo_nghiem_thu.md) và ghi log độ trễ theo [docs/acceptance/FINAL_ACCEPTANCE_REPORT.md](./docs/acceptance/FINAL_ACCEPTANCE_REPORT.md).
+4. Thực hiện kịch bản demo 4 cụm nghiệp vụ chính và ghi log độ trễ theo hướng dẫn tại [docs/acceptance/FINAL_ACCEPTANCE_REPORT.md](./docs/acceptance/FINAL_ACCEPTANCE_REPORT.md).
 
 ### Chạy nhanh Frontend ở chế độ Mock (chỉ dùng phát triển UI, không dùng nghiệm thu)
 
