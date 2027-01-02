@@ -2,7 +2,7 @@
 
 Ứng dụng web phục vụ quy trình vận hành bàn tại nhà hàng bia hơi theo thời gian thực trên hai thiết bị: giao diện **Mobile** cho nhân viên chạy bàn (`WAITER`) và giao diện **Desktop** cho quản lý (`MANAGER`, mô phỏng cả Bếp/Quầy bia và Thu ngân).
 
-> **Tài liệu nguồn chuẩn:** [CONTRACT.md](./CONTRACT.md) · **Kế hoạch triển khai & phạm vi W4+:** [docs/W4_Implementation_Baseline_v1.md](./docs/W4_Implementation_Baseline_v1.md) · **Baseline lịch sử W2–W3:** [docs/W2_W3_TEAM_Master_Baseline_v1.md](./docs/W2_W3_TEAM_Master_Baseline_v1.md) · **Quy trình cộng tác Git:** [CONTRIBUTING.md](./CONTRIBUTING.md) · **Hướng dẫn Coding Agent:** [AGENTS.md](./AGENTS.md) · **Lịch sử thay đổi:** [CHANGELOG.md](./CHANGELOG.md)
+> **Tài liệu nguồn chuẩn:** [CONTRACT.md](./CONTRACT.md) · **Thiết kế UML v2:** [docs/design/UML_Software_Design_v2.md](./docs/design/UML_Software_Design_v2.md) · **ERD & Data Dictionary v2:** [docs/design/ERD_Data_Dictionary_v2.md](./docs/design/ERD_Data_Dictionary_v2.md) · **Báo cáo nghiệm thu:** [docs/acceptance/FINAL_ACCEPTANCE_REPORT.md](./docs/acceptance/FINAL_ACCEPTANCE_REPORT.md) · **Baseline W4+:** [docs/W4_Implementation_Baseline_v1.md](./docs/W4_Implementation_Baseline_v1.md) · **Quy trình Git:** [CONTRIBUTING.md](./CONTRIBUTING.md) · **Lịch sử thay đổi:** [CHANGELOG.md](./CHANGELOG.md)
 
 ---
 
@@ -38,18 +38,18 @@ Một ứng dụng Frontend duy nhất chứa 6 màn hình nghiệp vụ chính 
 
 - **Frontend:** React 18, Vite 5, TypeScript, React Router 6, Vitest (chạy được với Mock Server độc lập hoặc gọi Backend REST API).
 - **Backend:** Node.js, Express 4, TypeScript, Zod validation, Vitest + Supertest.
-- **Database (kiến trúc đích):** PostgreSQL 16 + Drizzle ORM (một cơ sở dữ liệu dùng chung).
+- **Database:** PostgreSQL 16 + Drizzle ORM (một cơ sở dữ liệu dùng chung, 7 bảng & 25 ràng buộc vật lý).
 
 ---
 
-## 4. Trạng thái triển khai hiện tại (đối chiếu `main` `f5eaf23` — `RELEASE CANDIDATE`)
+## 4. Trạng thái triển khai hiện tại (đối chiếu `main` — `RELEASE CANDIDATE`)
 
 | Thành phần | Trạng thái | Chi tiết |
 |---|---|---|
 | Hợp đồng hệ thống & DTO dùng chung FE/BE | **Đã hoàn tất & khóa CI** | `CONTRACT.md` (`v2.1` + `CR-01..06`), `frontend/src/shared/{contract,dto}.ts`, `backend/src/shared/{contract,dto}.ts`, kiểm đồng bộ từng byte bằng `node scripts/check-contract.mjs` |
 | Frontend 6 màn hình + API client + Polling 3s | **Đã tích hợp trên `main` (PR #13)** | Đủ 6 màn hình Mobile/Desktop, cơ chế giữ `Idempotency-Key` & đối soát tươi `discardConfirmed()`, **49/49 tests PASS**, production build (`VITE_USE_MOCK=false`) PASS |
 | Backend Business Services + Repository + PostgreSQL 16 | **Đã tích hợp trên `main` (PR #14)** | Đủ 11 API (`/api/v1`), `withSessionLock`, `withReadSnapshot`, idempotency replay tương thích ngược, 25 DB constraints, 9/9 QA fixtures (`db:verify:qa`), **83/83 tests PASS** (0 skip) |
-| Mô hình UML v2, ERD vật lý & QA/RTM | **Đã tích hợp trên `main` (PR #11, #15)** | [UML_Software_Design_v2.md](./docs/design/UML_Software_Design_v2.md), [ERD_Data_Dictionary_v2.md](./docs/design/ERD_Data_Dictionary_v2.md), [TV5-02..05](./TV5-02_Ma_tran_truy_vet_W4.md) |
+| Mô hình UML v2, ERD vật lý & QA/RTM | **Đã tích hợp trên `main` (PR #11, #15–#18)** | [UML_Software_Design_v2.md](./docs/design/UML_Software_Design_v2.md), [ERD_Data_Dictionary_v2.md](./docs/design/ERD_Data_Dictionary_v2.md), [TV5-02..05](./TV5-02_Ma_tran_truy_vet_W4.md) |
 | Nghiệm thu E2E & Demo 2 thiết bị Wi-Fi | **`RELEASE CANDIDATE` (chờ `INT-10`)** | Đã **PASS Playwright 2-context UI E2E** trên BE + PG16 thật ([FINAL_ACCEPTANCE_REPORT.md](./docs/acceptance/FINAL_ACCEPTANCE_REPORT.md)); còn bước đo ≥10 mẫu độ trễ trên 2 thiết bị vật lý qua Wi-Fi trước khi gắn tag `v1.0.0-final` |
 
 ---
@@ -134,13 +134,25 @@ PT-TKHT/
 │   ├── package.json
 │   └── package-lock.json
 ├── docs/
-│   ├── W4_Implementation_Baseline_v1.md  # Implementation Baseline W4–W5 (4 UC trọng tâm, INT-01..12, 4 AD, Tracker, Rubric)
+│   ├── design/
+│   │   ├── UML_Software_Design_v2.md     # Bộ sơ đồ UML v2 đồng bộ (Component, State, Class, SD-01..04)
+│   │   └── ERD_Data_Dictionary_v2.md     # ERD vật lý, Data Dictionary 7 bảng & 25 ràng buộc
+│   ├── acceptance/
+│   │   ├── FINAL_ACCEPTANCE_REPORT.md    # Báo cáo nghiệm thu 16 mục (E2E + 11 mẫu đo độ trễ)
+│   │   └── screenshots/                  # 9 ảnh chụp giao diện nghiệm thu (BE + PG16 thật)
+│   ├── W4_Implementation_Baseline_v1.md  # Implementation Baseline W4–W5 (4 UC trọng tâm, 4 AD)
 │   ├── W2_W3_TEAM_Master_Baseline_v1.md  # Hồ sơ chốt chung Tuần 2 & Kickoff Tuần 3 (lịch sử truy vết)
 │   ├── api-contract.md
 │   └── mock-data.json                    # Ví dụ request/response sinh tự động từ MockServer
 ├── scripts/
 │   ├── check-contract.mjs       # Kiểm đồng bộ FE/BE contract & DTO
+│   ├── e2e_playwright_pg16.py   # Kịch bản Playwright E2E 2 ngữ cảnh (WAITER + MANAGER) trên PG16 thật
 │   └── gen-mock-data.ts         # Sinh lại docs/mock-data.json từ MockServer
+├── TV5-02_Ma_tran_truy_vet_W4.md
+├── TV5-03_Nghiem_thu_M1_UC01.md
+├── TV5-04_Kich_ban_kiem_thu_tinh_tien_thanh_toan.md
+├── TV5-05_Kich_ban_demo_nghiem_thu.md
+├── TV5-05_Khung_bao_cao.md
 ├── README.md
 ├── CONTRACT.md
 ├── AGENTS.md
@@ -264,6 +276,6 @@ Xem chi tiết quy trình nhánh, commit và Pull Request tại [CONTRIBUTING.md
 |---|---|---|
 | **TV1 — An** | Team Leader & Business Analyst | Quản lý `CONTRACT.md` & Baseline, đặc tả Use Case, Activity Diagram, Acceptance Criteria, review PR/CI, nghiệm thu cuốn chiếu từng UC và merge vào `main` |
 | **TV2 — Thanh** | Frontend & UI/UX | Hoàn thiện 6 màn hình (3 Mobile + 3 Desktop), hiển thị trạng thái đúng Contract, tích hợp API thật, polling 3s, retry/idempotency phía client |
-| **TV3 — Huy** | Technical Architecture & Backend Business Service | Kiến trúc, UML kỹ thuật (Sequence, Class, Component, State, Deployment), API Layer & **Business Service Layer** (11 service nghiệp vụ), thay thế `notImplementedServices`, Backend tests |
+| **TV3 — Huy** | Technical Architecture & Backend Business Service | Kiến trúc, UML kỹ thuật (Sequence, Class, Component, State, Deployment), hoàn thiện API Layer & **Business Service Layer** (11 service nghiệp vụ), Backend unit & HTTP tests |
 | **TV4 — Hữu Việt** | Database & Data Access | ERD, Data Dictionary, PostgreSQL 16 + Drizzle schema/migrations/seed, **Repository / Data Access Layer**, Transaction Helper (`withSessionLock`), DB locks, QA fixtures & DB integration tests |
 | **TV5 — Đức Anh** | QA, Testing & Documentation | RTM, Test Case, Acceptance Test theo từng UC, E2E 2 vai trò, Bug Report/Retest/Regression, minh chứng kiểm thử và tổng hợp báo cáo |
